@@ -29,7 +29,8 @@ This is an unofficial mod. It is not affiliated with Herdr.
   and its process count. ↑↓ and ⏎ jump to it.
 - **Temperatures without sudo.** CPU, GPU, SoC, SSD and battery from Apple's SMC and HID
   sensors, and the fans. On laptops, Sensors also shows the battery charge percentage
-  and charging status.
+  and charging status. The separate **Battery** reading keeps the percentage visible
+  when you fold the sidebar. A lightning bolt in the icon means the battery is charging. Toggle it under **Show in… → Readings**.
 - **Cheap enough to forget.** One small sampler serves every copy: about 0.3% of one core and
   8 MB. Copies redraw only when a number changed, and at most every 5 s while Herdr is in the
   background.

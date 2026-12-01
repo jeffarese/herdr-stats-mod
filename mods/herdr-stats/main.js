@@ -33,16 +33,20 @@ import { MOD, SPOTS, SIZES, spotsIn, available, toggleSpot, copyName, blockId, f
 import { chord } from "./format.js";
 import * as views from "./views.js";
 
-const METRICS_KEY = "herdr-stats.metrics";
+const METRICS_KEY = "herdr-stats.metrics.v2";
 const SHIPPED = ["main", "terminals", "win98"]; // until installed.json says otherwise
-const MENU = { width: 270, height: 486 };
+const MENU = { width: 270, height: 515 };
 const DEFAULT_SIZE = { left: [268, SIZES.left], right: [300, SIZES.right], status: [SIZES.status, 28], tabs: [SIZES.tabs, 42], float: [200, 200] };
 
 export function chosenMetrics() {
-  const saved = shared(METRICS_KEY);
+  let saved = shared(METRICS_KEY);
+  if (!Array.isArray(saved)) {
+    saved = shared("herdr-stats.metrics");
+    // Upgrades start with Battery enabled for people already showing Sensors.
+    if (Array.isArray(saved) && saved.includes("temp")) saved = [...saved, "battery"];
+  }
   if (!Array.isArray(saved)) return DEFAULT_METRICS.slice();
-  const known = new Set(METRICS.map((m) => m.id));
-  return METRICS.map((m) => m.id).filter((id) => known.has(id) && saved.includes(id));
+  return METRICS.map((m) => m.id).filter((id) => saved.includes(id));
 }
 
 export default class Stats extends View {

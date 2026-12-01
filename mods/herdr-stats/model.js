@@ -5,13 +5,14 @@
 export const METRICS = [
   { id: "cpu", label: "CPU", about: "Load, its trend and every core" },
   { id: "mem", label: "Memory", about: "Used, wired and compressed" },
+  { id: "battery", label: "Battery", about: "Charge level and charging status" },
   { id: "gpu", label: "GPU", about: "How busy the GPU is" },
   { id: "net", label: "Network", about: "Download and upload" },
   { id: "disk", label: "Disk", about: "Used and free on the startup disk" },
   { id: "temp", label: "Sensors", about: "Battery charge, temperatures and fans" },
   { id: "top", label: "Busiest terminal", about: "Which agent or shell uses the most" },
 ];
-export const DEFAULT_METRICS = ["cpu", "mem", "gpu", "net", "temp", "top"];
+export const DEFAULT_METRICS = ["cpu", "mem", "battery", "gpu", "net", "temp", "top"];
 
 // When a reading turns amber, then red. Temperatures in °C.
 export const THRESHOLDS = {

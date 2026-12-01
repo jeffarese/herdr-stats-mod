@@ -202,9 +202,9 @@ test("on one of Herdr's own layouts the menu copies it first, and says so", asyn
 test("readings are chosen once for every copy, in a fixed order", async () => {
   const { draw } = await mount({ view: "menu" });
   byId(draw(), "metric-gpu").handlers.on_click(null, cx());
-  assert.deepEqual(world.shared["herdr-stats.metrics"], ["cpu", "mem", "net", "temp", "top"]);
+  assert.deepEqual(world.shared["herdr-stats.metrics.v2"], ["cpu", "mem", "battery", "net", "temp", "top"]);
   byId(draw(), "metric-disk").handlers.on_click(null, cx());
-  assert.deepEqual(world.shared["herdr-stats.metrics"], ["cpu", "mem", "net", "disk", "temp", "top"]);
+  assert.deepEqual(world.shared["herdr-stats.metrics.v2"], ["cpu", "mem", "battery", "net", "disk", "temp", "top"]);
 });
 
 test("toggling a reading resizes a sidebar panel to fit", async () => {
@@ -320,4 +320,28 @@ test("battery charge stays visible in a narrow sensor row and in a battery-only 
   }
   assert.equal(readings({}).battery, null);
   assert.equal(readings({ battery: { percent: 101 } }).battery, null);
+});
+
+test("the folded sidebar shows Battery independently of Sensors and remembers an explicit opt-out", async () => {
+  const { draw, view } = await mount({ spot: "right" }, { width: 52, height: 400 });
+  const snapshot = { ...JSON.parse(SNAP_TEXT), battery: { percent: 0, state: "charging" } };
+  view.feed = { snap: snapshot, stale: () => false };
+  world.shared["herdr-stats.metrics"] = ["mem", "temp"];
+  let cell = byId(draw(), "rail-battery");
+  assert.equal(text(cell), "0%");
+  assert.equal(cell.kids[0].arg, "mods/herdr-stats/battery-charging.svg");
+  for (const state of ["discharging", "charged", "AC attached"]) {
+    snapshot.battery.state = state;
+    assert.equal(byId(draw(), "rail-battery").kids[0].arg, "mods/herdr-stats/battery.svg");
+  }
+  assert.match(cell.tip, /charging/);
+  assert.ok(byId(draw(), "rail-temp"));
+  view.toggleMetric("temp");
+  assert.ok(byId(draw(), "rail-battery"));
+  assert.ok(!byId(draw(), "rail-temp"));
+  view.toggleMetric("battery");
+  assert.ok(!byId(draw(), "rail-battery"));
+  view.toggleMetric("battery");
+  delete snapshot.battery;
+  assert.ok(!byId(draw(), "rail-battery"));
 });
