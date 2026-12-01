@@ -28,6 +28,7 @@ function harness({ platform = "macos", bin = "/app/mods/herdr-stats/bin/herdr-st
     exec: (cmd, args, opts) => {
       h.execs.push({ cmd, args, opts });
       if (cmd === h.feedBin) return new Promise((resolve) => h.pending.push(resolve));
+      if (cmd === "ls") return Promise.resolve({ code: 0, stdout: "AC\nBAT1\n" });
       return Promise.resolve(h.execResult ?? { code: 0, stdout: "", stderr: "" });
     },
   });
@@ -161,6 +162,7 @@ test("the dashboard asks for process detail by touching a file, at most every 5 
 test("Linux without the binary reads /proc itself and never execs a sampler", async () => {
   const h = harness({ platform: "linux", bin: null });
   h.procFiles = {
+    "/sys/class/power_supply/BAT1/uevent": "POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_CAPACITY=0\nPOWER_SUPPLY_STATUS=Discharging\n",
     "/proc/stat": "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0\n",
     "/proc/meminfo": "MemTotal: 1000 kB\nMemAvailable: 400 kB\n",
     "/proc/net/dev": "a\nb\n eth0: 10 0 0 0 0 0 0 0 20 0 0 0 0 0 0 0\n",
@@ -168,10 +170,11 @@ test("Linux without the binary reads /proc itself and never execs a sampler", as
   h.execResult = { code: 0, stdout: "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 100 40 60 40% /\n", stderr: "" };
   const s = await h.feed.read();
   assert.equal(h.feed.source, "proc");
+  assert.deepEqual(s.battery, { percent: 0, state: "discharging" });
   assert.equal(s.mem.used, 600 * 1024);
   assert.deepEqual(s.disk, { total: 102400, used: 40960, available: 61440 });
   assert.equal(h.feed.ensure(h.spawn), false);
-  assert.deepEqual(h.execs.map((e) => e.cmd), ["df"]);
+  assert.deepEqual(h.execs.map((e) => e.cmd), ["ls", "df"]);
 });
 
 test("Windows: no source, and nothing is started", async () => {

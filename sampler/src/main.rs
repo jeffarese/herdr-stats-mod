@@ -228,6 +228,8 @@ struct Sampler {
     top_rows: Option<Value>,
     slow: Cadence,
     disk_due: Cadence,
+    battery: Option<Value>,
+    battery_due: Cadence,
     attribution: Cadence,
     seq: u64,
     host: Option<String>,
@@ -243,6 +245,8 @@ impl Sampler {
             mem: MemCollector::new(),
             disk: DiskCollector::new(),
             disk_sample: None,
+            battery: None,
+            battery_due: Cadence::new(Duration::from_secs(30)),
             temp: TempCollector::new(),
             temp_sample: TempSample::default(),
             fan: FanCollector::new(),
@@ -283,6 +287,9 @@ impl Sampler {
             if let Some(f) = self.fan.as_mut() {
                 self.fan_sample = f.sample();
             }
+        }
+        if self.battery_due.due(now) {
+            self.battery = metrics::battery::sample();
         }
         if self.disk_due.due(now) {
             self.disk_sample = self.disk.sample().ok().or(self.disk_sample);
@@ -364,6 +371,7 @@ impl Sampler {
                         "swap": m.swap_used, "pressure": m.pressure.map(|p| r3(p as f64)) })
             }),
         );
+        put(&mut root, "battery", self.battery.clone());
         put(&mut root, "disk", self.disk_sample.map(|d| json!({ "total": d.total, "used": d.used, "available": d.available })));
         put(&mut root, "gpu", gpu.map(|g| json!({ "busy": r3(g.busy as f64), "memory": g.memory })));
         root.insert("net".into(), json!({ "rx": net.rx.round(), "tx": net.tx.round() }));

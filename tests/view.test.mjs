@@ -309,3 +309,15 @@ test("a short folded System panel keeps its expand button and accepts the width 
   byId(draw(), "expand").handlers.on_click(null, c);
   assert.deepEqual(world.runs.at(-1), ["layout.resize", { id: "sidebar-right", px: 326 }]);
 });
+
+test("battery charge stays visible in a narrow sensor row and in a battery-only dashboard", () => {
+  const ui = { t: new Proxy({}, { get: () => "#808080" }), mono: "m", metrics: ["temp"] };
+  for (const temp of [{ cpu: 45, battery: 29 }, {}]) {
+    ui.r = readings({ temp, battery: { percent: 0, state: "charging" } });
+    assert.equal(text(views.sensorReadings(ui, 48)[0]), "0%");
+    assert.match(text(views.sensorSection(ui, 320)), /Battery charge 0% · charging/);
+    assert.deepEqual(views.stripItems(ui, 120), ["temp"]);
+  }
+  assert.equal(readings({}).battery, null);
+  assert.equal(readings({ battery: { percent: 101 } }).battery, null);
+});

@@ -34,6 +34,7 @@ export function createFeed(deps) {
     aliveAt: 0,
     linux: null, // counters carried between /proc reads
     dfAt: 0,
+    battery: null,
   };
 
   async function readFile() {
@@ -41,6 +42,23 @@ export function createFeed(deps) {
     const snap = parse(text);
     // Only ever forwards: a torn or older file keeps what was shown.
     if (snap && (!state.snap || snap.t >= state.snap.t)) state.snap = snap;
+  }
+
+  async function linuxBattery(read) {
+    const dir = "/sys/class/power_supply";
+    const supplies = await deps.exec("ls", ["-1", dir], { timeout: 5000 }).catch(() => null);
+    if (supplies?.code !== 0) return null;
+    for (const name of supplies.stdout.trim().split("\n").filter(Boolean)) {
+      const info = await read(`${dir}/${name}/uevent`);
+      if (!info || !/^POWER_SUPPLY_TYPE=Battery$/m.test(info)) continue;
+      if (/^POWER_SUPPLY_(?:SCOPE=Device|PRESENT=0)$/m.test(info)) continue;
+      const capacity = /^POWER_SUPPLY_CAPACITY=(\d+)$/m.exec(info);
+      if (capacity && Number(capacity[1]) <= 100) {
+        const status = /^POWER_SUPPLY_STATUS=(.+)$/m.exec(info);
+        return { percent: Number(capacity[1]), state: status?.[1].toLowerCase() ?? "" };
+      }
+    }
+    return null;
   }
 
   async function readProc() {
@@ -53,9 +71,12 @@ export function createFeed(deps) {
     let df = null;
     if (now - state.dfAt > 30_000) {
       state.dfAt = now;
-      df = await deps.exec("df", ["-kP", "/"], { timeout: 5000 }).then((r) => r.stdout, () => null);
+      [state.battery, df] = await Promise.all([
+        linuxBattery(read),
+        deps.exec("df", ["-kP", "/"], { timeout: 5000 }).then((r) => r.stdout, () => null),
+      ]);
     }
-    state.linux = linuxSnapshot(state.linux, { stat, meminfo, netdev, loadavg, uptime, hostname, df }, now);
+    state.linux = linuxSnapshot(state.linux, { stat, meminfo, netdev, loadavg, uptime, hostname, df, battery: state.battery }, now);
     state.snap = state.linux.snap;
   }
 

@@ -8,7 +8,7 @@ export const METRICS = [
   { id: "gpu", label: "GPU", about: "How busy the GPU is" },
   { id: "net", label: "Network", about: "Download and upload" },
   { id: "disk", label: "Disk", about: "Used and free on the startup disk" },
-  { id: "temp", label: "Sensors", about: "Temperatures and fans" },
+  { id: "temp", label: "Sensors", about: "Battery charge, temperatures and fans" },
   { id: "top", label: "Busiest terminal", about: "Which agent or shell uses the most" },
 ];
 export const DEFAULT_METRICS = ["cpu", "mem", "gpu", "net", "temp", "top"];
@@ -109,6 +109,9 @@ export function readings(snap) {
     disk,
     net: snap.net ? { rx: snap.net.rx ?? 0, tx: snap.net.tx ?? 0, rxHist: hist.rx ?? [], txHist: hist.tx ?? [] } : null,
     temp: headline === null && !sensors.length ? null : { headline, avg: num(t.cpu_avg), sensors, level: level("temp", headline) },
+    battery: Number.isInteger(snap.battery?.percent) && snap.battery.percent >= 0 && snap.battery.percent <= 100
+      ? { percent: snap.battery.percent, state: typeof snap.battery.state === "string" ? snap.battery.state.trim() : "" }
+      : null,
     fan: fastest ? { rpm: fastest.rpm, fraction: fastest.fraction ?? 0, count: fans.length, level: level("fan", fastest.fraction) } : null,
     terms: Array.isArray(snap.terms) ? snap.terms : null,
     top: Array.isArray(snap.top) ? snap.top : null,
@@ -303,6 +306,7 @@ export function linuxSnapshot(prev, raw, now) {
     cpu: { total: cpu.total, max: cpu.cores.length ? Math.max(...cpu.cores) : cpu.total, p: null, e: null, pcores: null, cores: cpu.cores },
     mem,
     disk: raw.df ? parseDf(raw.df) : prev?.snap?.disk ?? null,
+    battery: raw.battery ?? null,
     gpu: null,
     net: { rx, tx },
     temp: {},

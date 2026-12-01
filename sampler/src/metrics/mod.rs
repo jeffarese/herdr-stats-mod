@@ -4,6 +4,7 @@
 //! rates, and writes into caller-owned buffers where it can, so the steady
 //! state does no allocation worth measuring.
 
+pub mod battery;
 pub mod cpu;
 pub mod disk;
 pub mod fan;

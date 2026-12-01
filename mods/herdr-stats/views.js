@@ -65,7 +65,7 @@ function panelRows(ui) {
     else if (m === "gpu" && r.gpu) rows.push({ id: "gpu", h: PANEL.row });
     else if (m === "net" && r.net) rows.push({ id: "net", h: PANEL.row });
     else if (m === "disk" && r.disk) rows.push({ id: "disk", h: PANEL.row });
-    else if (m === "temp" && (r.temp || r.fan)) rows.push({ id: "temp", h: PANEL.row });
+    else if (m === "temp" && (r.battery || r.temp || r.fan)) rows.push({ id: "temp", h: PANEL.row });
     else if (m === "top" && ui.top) rows.push({ id: "top", h: PANEL.row });
   }
   return rows;
@@ -278,13 +278,14 @@ const SHORT = { Battery: "Bat" };
 const SENSOR_GAP = 10;
 
 /**
- * The panel's sensor line: "CPU 82°  GPU 61°  SoC 56°  SSD 38°  Bat 37°  ⟳ 3.0k", left to
+ * The panel's sensor line: "▯ 71%  CPU 82°  GPU 61°  SoC 56°  SSD 38°  Bat 37°  ⟳ 3.0k", left to
  * right in that order, ending where `width` runs out. Each value takes its own severity
  * color. Widths are estimated from character counts (11 px UI, 11.5 px terminal font).
  */
 export function sensorReadings(ui, width) {
   const { t, r, mono } = ui;
   const items = (r.temp?.sensors ?? []).map((s) => ({ id: s.name.toLowerCase(), name: SHORT[s.name] ?? s.name, value: degrees(s.value), level: s.level }));
+  if (r.battery) items.unshift({ id: "charge", icon: "battery", value: `${r.battery.percent}%`, level: "ok" });
   if (r.fan && r.fan.rpm >= 1) items.push({ id: "fan", icon: "fan", value: rpm(r.fan.rpm).replace(" rpm", ""), level: r.fan.level });
   const out = [];
   let used = 0;
@@ -306,10 +307,21 @@ export function sensorReadings(ui, width) {
   return out;
 }
 
+function chargeText(battery) {
+  return [`${battery.percent}%`, battery.state].filter(Boolean).join(" · ");
+}
+
+function sensorHeadline(r) {
+  if (r.temp?.headline != null) return { icon: "temp", value: degrees(r.temp.headline), level: r.temp.level };
+  if (r.battery) return { icon: "battery", value: `${r.battery.percent}%`, level: "ok" };
+  return null;
+}
+
 function sensorTip(r) {
   const parts = (r.temp?.sensors ?? []).map((s) => `${s.name} ${degrees(s.value)}`);
   if (r.temp?.avg !== null && r.temp?.avg !== undefined) parts.splice(1, 0, `CPU average ${degrees(r.temp.avg)}`);
   if (r.fan) parts.push(r.fan.count > 1 ? `fastest fan ${rpm(r.fan.rpm)}` : `fan ${rpm(r.fan.rpm)}`);
+  if (r.battery) parts.unshift(`Battery charge ${chargeText(r.battery)}`);
   return parts.join(" · ") || "No sensors";
 }
 
@@ -340,7 +352,10 @@ export function rail(ui) {
       if (m === "net" && r.net) add("net", "net", rate(r.net.rx, { compact: true }), null, "rx", "ok", `Network ↓ ${rate(r.net.rx)}  ↑ ${rate(r.net.tx)}`);
       if (m === "disk" && r.disk) add("disk", "disk", pct(r.disk.fraction), r.disk.fraction, "disk", r.disk.level, `Disk · ${diskTip(r.disk)}`);
       if (m === "top" && ui.top) add("top", "terminal", coreLoad(ui.top.cpu), null, "cpu", "ok", `Busiest terminal: ${ui.top.name} · ${coreLoad(ui.top.cpu)} CPU`);
-      if (m === "temp" && r.temp?.headline) add("temp", "temp", degrees(r.temp.headline), null, "temp", r.temp.level, `Temperature · ${sensorTip(r)}`);
+      if (m === "temp") {
+        const s = sensorHeadline(r);
+        if (s) add("temp", s.icon, s.value, null, "temp", s.level, sensorTip(r));
+      }
     }
   }
   return v_flex()
@@ -375,7 +390,7 @@ export function stripItems(ui, width) {
     if (m === "gpu" && !ui.r.gpu) continue;
     if (m === "net" && !ui.r.net) continue;
     if (m === "disk" && !ui.r.disk) continue;
-    if (m === "temp" && !ui.r.temp?.headline) continue;
+    if (m === "temp" && !sensorHeadline(ui.r)) continue;
     if (m === "top" && !ui.top) continue;
     if (room - w < 0) continue;
     room -= w + 14;
@@ -421,7 +436,10 @@ export function strip(ui) {
         `↓ ${rate(r.net.rx)}  ↑ ${rate(r.net.tx)}`,
       ),
     disk: () => chip("disk", glyph("disk"), [val(pct(r.disk.fraction), r.disk.level)], diskTip(r.disk)),
-    temp: () => chip("temp", glyph("temp"), [val(degrees(r.temp.headline), r.temp.level)], sensorTip(r)),
+    temp: () => {
+      const s = sensorHeadline(r);
+      return chip("temp", glyph(s.icon), [val(s.value, s.level)], sensorTip(r));
+    },
     top: () =>
       chip(
         "top",
@@ -482,7 +500,10 @@ export function drawer(ui) {
       if (m === "mem" && r.mem) add("mem", "mem", bytes(r.mem.used, { compact: true }), r.mem.level, memoryBar(t, r.mem, 132, 6));
       if (m === "gpu" && r.gpu) add("gpu", "gpu", pct(r.gpu.value), r.gpu.level, sparkline(r.gpu.hist, { width: 132, height: 18, color: tone(t, "gpu", r.gpu.level) }));
       if (m === "net" && r.net) add("net", "net", rate(Math.max(r.net.rx, r.net.tx), { compact: true }), "ok", mirrored(r.net.rxHist, r.net.txHist, { width: 132, height: 20, upColor: tone(t, "rx"), downColor: tone(t, "tx") }));
-      if (m === "temp" && r.temp?.headline) add("temp", "temp", degrees(r.temp.headline), r.temp.level, div().text_size(11).text_color(t.dim).child(sensorTip(r)).truncate());
+      if (m === "temp") {
+        const s = sensorHeadline(r);
+        if (s) add("temp", s.icon, s.value, s.level, div().text_size(11).text_color(t.dim).child(sensorTip(r)).truncate());
+      }
     }
   }
   return v_flex()
@@ -605,6 +626,7 @@ export function sensorSection(ui, width) {
   const chips = (r.temp?.sensors ?? []).map((s) => [s.name, degrees(s.value), s.level]);
   if (r.temp?.avg !== null && r.temp?.avg !== undefined && chips.length) chips.splice(1, 0, ["CPU average", degrees(r.temp.avg), "ok"]);
   if (r.fan) chips.push([r.fan.count > 1 ? "Fastest fan" : "Fan", rpm(r.fan.rpm), r.fan.level]);
+  if (r.battery) chips.unshift(["Battery charge", chargeText(r.battery), "ok"]);
   return section(t, "Sensors", null, "ok", "", [
     h_flex()
       .w(width)
@@ -722,7 +744,7 @@ function sections(ui, width, which) {
     if (s === "gpu" && r.gpu) out.push(gpuSection(ui, width));
     if (s === "net" && r.net) out.push(netSection(ui, width));
     if (s === "disk" && r.disk) out.push(diskSection(ui, width));
-    if (s === "temp" && (r.temp || r.fan)) out.push(sensorSection(ui, width));
+    if (s === "temp" && (r.battery || r.temp || r.fan)) out.push(sensorSection(ui, width));
     if (s === "terms") out.push(terminalSection(ui, width));
     if (s === "procs") out.push(processSection(ui, width));
   }
