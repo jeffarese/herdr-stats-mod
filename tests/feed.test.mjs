@@ -28,7 +28,7 @@ function harness({ platform = "macos", bin = "/app/mods/herdr-stats/bin/herdr-st
     exec: (cmd, args, opts) => {
       h.execs.push({ cmd, args, opts });
       if (cmd === h.feedBin) return new Promise((resolve) => h.pending.push(resolve));
-      if (cmd === "ls") return Promise.resolve({ code: 0, stdout: "AC\nBAT1\n" });
+      if (cmd === "ls") return Promise.resolve({ code: 0, stdout: "AC\nBAT1\nhidpp_battery_0\n" });
       return Promise.resolve(h.execResult ?? { code: 0, stdout: "", stderr: "" });
     },
   });
@@ -163,6 +163,7 @@ test("Linux without the binary reads /proc itself and never execs a sampler", as
   const h = harness({ platform: "linux", bin: null });
   h.procFiles = {
     "/sys/class/power_supply/BAT1/uevent": "POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_CAPACITY=0\nPOWER_SUPPLY_STATUS=Discharging\n",
+    "/sys/class/power_supply/hidpp_battery_0/uevent": "POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_SCOPE=Device\nPOWER_SUPPLY_MODEL_NAME=MX Master 3S\nPOWER_SUPPLY_CAPACITY=42\nPOWER_SUPPLY_STATUS=Discharging\n",
     "/proc/stat": "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0\n",
     "/proc/meminfo": "MemTotal: 1000 kB\nMemAvailable: 400 kB\n",
     "/proc/net/dev": "a\nb\n eth0: 10 0 0 0 0 0 0 0 20 0 0 0 0 0 0 0\n",
@@ -171,6 +172,7 @@ test("Linux without the binary reads /proc itself and never execs a sampler", as
   const s = await h.feed.read();
   assert.equal(h.feed.source, "proc");
   assert.deepEqual(s.battery, { percent: 0, state: "discharging" });
+  assert.deepEqual(s.peripherals, [{ kind: "mouse", name: "MX Master 3S", percent: 42, state: "discharging", charging: false }]);
   assert.equal(s.mem.used, 600 * 1024);
   assert.deepEqual(s.disk, { total: 102400, used: 40960, available: 61440 });
   assert.equal(h.feed.ensure(h.spawn), false);

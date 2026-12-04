@@ -2,17 +2,21 @@
 // Pure: no host calls, so tests run it under node.
 
 // The readings a person can choose to show, in the order they read best.
+export const PERIPHERAL_KINDS = ["mouse", "keyboard", "headphones"];
 export const METRICS = [
   { id: "cpu", label: "CPU", about: "Load, its trend and every core" },
   { id: "mem", label: "Memory", about: "Used, wired and compressed" },
   { id: "battery", label: "Battery", about: "Charge level and charging status" },
+  { id: "mouse", label: "Mouse battery", about: "Connected mouse battery level" },
+  { id: "keyboard", label: "Keyboard battery", about: "Connected keyboard battery level" },
+  { id: "headphones", label: "Headphones battery", about: "Connected headphones battery level" },
   { id: "gpu", label: "GPU", about: "How busy the GPU is" },
   { id: "net", label: "Network", about: "Download and upload" },
   { id: "disk", label: "Disk", about: "Used and free on the startup disk" },
   { id: "temp", label: "Sensors", about: "Battery charge, temperatures and fans" },
   { id: "top", label: "Busiest terminal", about: "Which agent or shell uses the most" },
 ];
-export const DEFAULT_METRICS = ["cpu", "mem", "battery", "gpu", "net", "temp", "top"];
+export const DEFAULT_METRICS = ["cpu", "mem", "battery", "mouse", "keyboard", "headphones", "gpu", "net", "temp", "top"];
 
 // When a reading turns amber, then red. Temperatures in °C.
 export const THRESHOLDS = {
@@ -52,6 +56,22 @@ export function isStale(snap, now, interval = 1000) {
 }
 
 const num = (x) => (Number.isFinite(x) ? x : null);
+const isChargingState = (state) => /(^|\W)charging(\W|$)/i.test(state ?? "");
+const batterySeverity = (percent, charging) => (charging ? "ok" : percent <= 10 ? "crit" : percent <= 20 ? "warn" : "ok");
+
+function parsePeripherals(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const raw of list) {
+    if (!raw || !PERIPHERAL_KINDS.includes(raw.kind)) continue;
+    if (!Number.isInteger(raw.percent) || raw.percent < 0 || raw.percent > 100) continue;
+    const state = typeof raw.state === "string" ? raw.state.trim() : "";
+    const charging = Boolean(raw.charging) || isChargingState(state);
+    const name = typeof raw.name === "string" ? raw.name.trim() : "";
+    out.push({ kind: raw.kind, name, percent: raw.percent, state, charging, level: batterySeverity(raw.percent, charging) });
+  }
+  return out;
+}
 
 /** Everything a view draws, in one shape, whatever the machine could measure. */
 export function readings(snap) {
@@ -90,6 +110,7 @@ export function readings(snap) {
     ["Battery", t.battery],
   ].filter(([, v]) => Number.isFinite(v)).map(([name, value]) => ({ name, value, level: level("temp", value) }));
   const hist = snap.hist ?? {};
+  const peripherals = parsePeripherals(snap.peripherals);
   return {
     host: snap.host ?? null,
     os: snap.os ?? null,
@@ -113,6 +134,10 @@ export function readings(snap) {
     battery: Number.isInteger(snap.battery?.percent) && snap.battery.percent >= 0 && snap.battery.percent <= 100
       ? { percent: snap.battery.percent, state: typeof snap.battery.state === "string" ? snap.battery.state.trim() : "" }
       : null,
+    peripherals,
+    mouse: peripherals.filter((p) => p.kind === "mouse"),
+    keyboard: peripherals.filter((p) => p.kind === "keyboard"),
+    headphones: peripherals.filter((p) => p.kind === "headphones"),
     fan: fastest ? { rpm: fastest.rpm, fraction: fastest.fraction ?? 0, count: fans.length, level: level("fan", fastest.fraction) } : null,
     terms: Array.isArray(snap.terms) ? snap.terms : null,
     top: Array.isArray(snap.top) ? snap.top : null,
@@ -308,6 +333,7 @@ export function linuxSnapshot(prev, raw, now) {
     mem,
     disk: raw.df ? parseDf(raw.df) : prev?.snap?.disk ?? null,
     battery: raw.battery ?? null,
+    ...(Array.isArray(raw.peripherals) && raw.peripherals.length ? { peripherals: raw.peripherals } : {}),
     gpu: null,
     net: { rx, tx },
     temp: {},

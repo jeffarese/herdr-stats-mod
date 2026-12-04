@@ -202,9 +202,9 @@ test("on one of Herdr's own layouts the menu copies it first, and says so", asyn
 test("readings are chosen once for every copy, in a fixed order", async () => {
   const { draw } = await mount({ view: "menu" });
   byId(draw(), "metric-gpu").handlers.on_click(null, cx());
-  assert.deepEqual(world.shared["herdr-stats.metrics.v2"], ["cpu", "mem", "battery", "net", "temp", "top"]);
+  assert.deepEqual(world.shared["herdr-stats.metrics.v3"], ["cpu", "mem", "battery", "mouse", "keyboard", "headphones", "net", "temp", "top"]);
   byId(draw(), "metric-disk").handlers.on_click(null, cx());
-  assert.deepEqual(world.shared["herdr-stats.metrics.v2"], ["cpu", "mem", "battery", "net", "disk", "temp", "top"]);
+  assert.deepEqual(world.shared["herdr-stats.metrics.v3"], ["cpu", "mem", "battery", "mouse", "keyboard", "headphones", "net", "disk", "temp", "top"]);
 });
 
 test("toggling a reading resizes a sidebar panel to fit", async () => {
@@ -344,4 +344,50 @@ test("the folded sidebar shows Battery independently of Sensors and remembers an
   view.toggleMetric("battery");
   delete snapshot.battery;
   assert.ok(!byId(draw(), "rail-battery"));
+});
+
+test("the right sidebar omits the top border in both rail and panel views, while the left sidebar keeps it", async () => {
+  const hasBorderT = (tree) => (tree.calls ?? []).some((c) => c[0] === "border_t");
+  const rightRail = await mount({ spot: "right" }, { width: 52, height: 400 });
+  assert.equal(hasBorderT(rightRail.draw()), false);
+  const rightPanel = await mount({ spot: "right" }, { width: 268, height: 260 });
+  assert.equal(hasBorderT(rightPanel.draw()), false);
+  const leftRail = await mount({ spot: "left" }, { width: 52, height: 400 });
+  assert.equal(hasBorderT(leftRail.draw()), true);
+  const leftPanel = await mount({ spot: "left" }, { width: 268, height: 260 });
+  assert.equal(hasBorderT(leftPanel.draw()), true);
+});
+
+test("the folded sidebar and panel show mouse, keyboard, and headphones battery levels and respect opt-outs", async () => {
+  const { draw, view } = await mount({ spot: "right" }, { width: 52, height: 500 });
+  const snapshot = {
+    ...JSON.parse(SNAP_TEXT),
+    battery: { percent: 100, state: "charged" },
+    peripherals: [
+      { kind: "mouse", name: "MX Master 3S", percent: 30, state: "charging", charging: true },
+      { kind: "keyboard", name: "Keychron V2 Max", percent: 84, state: "discharging", charging: false },
+      { kind: "headphones", name: "AirPods Pro", percent: 15, state: "L 15% · R 20%", charging: false },
+    ],
+  };
+  view.feed = { snap: snapshot, stale: () => false };
+  world.shared["herdr-stats.metrics"] = ["cpu", "mem", "temp", "top"];
+  const tree = draw();
+  const mouse = byId(tree, "rail-mouse");
+  const keyboard = byId(tree, "rail-keyboard");
+  const headphones = byId(tree, "rail-headphones");
+  assert.equal(text(mouse), "30%");
+  assert.equal(mouse.kids[0].arg, "mods/herdr-stats/mouse.svg");
+  assert.match(mouse.tip, /MX Master 3S · 30% · charging/);
+  assert.equal(text(keyboard), "84%");
+  assert.equal(keyboard.kids[0].arg, "mods/herdr-stats/keyboard.svg");
+  assert.match(keyboard.tip, /Keychron V2 Max · 84%/);
+  assert.equal(text(headphones), "15%");
+  assert.equal(headphones.kids[0].arg, "mods/herdr-stats/headphones.svg");
+  assert.match(headphones.tip, /AirPods Pro · 15% · L 15% · R 20%/);
+
+  // Toggling off keyboard hides only keyboard and persists in v3.
+  view.toggleMetric("keyboard");
+  assert.ok(byId(draw(), "rail-mouse"));
+  assert.ok(!byId(draw(), "rail-keyboard"));
+  assert.ok(byId(draw(), "rail-headphones"));
 });

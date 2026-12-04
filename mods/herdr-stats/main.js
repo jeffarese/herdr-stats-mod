@@ -2,7 +2,7 @@
 // terminal is using them. One mod, many looks: it reads where it was put (a
 // sidebar, a bar, a drawer, a dialog) and how much room it has, and draws to fit.
 
-import { sidebarButton } from "./sidebar-rail.js";
+import { currentSidebar, sidebarButton } from "./sidebar-rail.js";
 import { View } from "gpui-kit";
 import {
   exec,
@@ -33,17 +33,22 @@ import { MOD, SPOTS, SIZES, spotsIn, available, toggleSpot, copyName, blockId, f
 import { chord } from "./format.js";
 import * as views from "./views.js";
 
-const METRICS_KEY = "herdr-stats.metrics.v2";
+const METRICS_KEY = "herdr-stats.metrics.v3";
 const SHIPPED = ["main", "terminals", "win98"]; // until installed.json says otherwise
-const MENU = { width: 270, height: 515 };
+const MENU = { width: 270, height: 602 };
 const DEFAULT_SIZE = { left: [268, SIZES.left], right: [300, SIZES.right], status: [SIZES.status, 28], tabs: [SIZES.tabs, 42], float: [200, 200] };
 
 export function chosenMetrics() {
   let saved = shared(METRICS_KEY);
   if (!Array.isArray(saved)) {
-    saved = shared("herdr-stats.metrics");
-    // Upgrades start with Battery enabled for people already showing Sensors.
-    if (Array.isArray(saved) && saved.includes("temp")) saved = [...saved, "battery"];
+    const v2 = shared("herdr-stats.metrics.v2");
+    if (Array.isArray(v2)) {
+      saved = v2.includes("battery") || v2.includes("temp") ? [...v2, "mouse", "keyboard", "headphones"] : v2;
+    } else {
+      const v1 = shared("herdr-stats.metrics");
+      // Upgrades start with Battery and peripheral batteries enabled for people already showing Sensors.
+      saved = Array.isArray(v1) && v1.includes("temp") ? [...v1, "battery", "mouse", "keyboard", "headphones"] : v1;
+    }
   }
   if (!Array.isArray(saved)) return DEFAULT_METRICS.slice();
   return METRICS.map((m) => m.id).filter((id) => saved.includes(id));
@@ -300,6 +305,8 @@ export default class Stats extends View {
     const ui = this.ui(t);
     const variant = this.variant(ui.width, ui.height);
     if (!this.view && !ui.placement && !["status", "tabs"].includes(ui.spot)) {
+      const dock = currentSidebar(MOD);
+      if (dock?.side === "right") ui.topBorder = false;
       ui.fold = sidebarButton(MOD, ui.width);
     }
     switch (variant) {

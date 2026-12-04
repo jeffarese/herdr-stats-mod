@@ -5,11 +5,18 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { alpha, sparkline, mirrored, bar, stacked, coreCells, cellsIn } from "./charts.js";
 import { bytes, rate, pct, cores as coreLoad, degrees, uptime, rpm } from "./format.js";
-import { METRICS, poolCores, busiest } from "./model.js";
+import { METRICS, PERIPHERAL_KINDS, poolCores, busiest } from "./model.js";
 import { SPOTS } from "./placement.js";
 
 const ICON = (name) => `mods/herdr-stats/${name}.svg`;
 const HUE = { cpu: "ansi4", mem: "ansi5", battery: "ansi2", gpu: "ansi2", disk: "ansi6", rx: "ansi6", tx: "ansi4" };
+const PERIPHERAL = {
+  mouse: { label: "Mouse", icon: "mouse", railSize: 14 },
+  keyboard: { label: "Keyboard", icon: "keyboard", railSize: 15 },
+  headphones: { label: "Headphones", icon: "headphones", railSize: 14 },
+};
+const hasTopBorder = (ui) => ui.topBorder ?? ui.spot !== "right";
+const peripheralId = (kind, index) => (index === 0 ? kind : `${kind}-${index + 1}`);
 
 export function tone(t, kind, level) {
   if (level === "crit") return t.ansi1 ?? t.blocked;
@@ -63,7 +70,9 @@ function panelRows(ui) {
       if (r.cpu.cores.length > 1) rows.push({ id: "cores", h: PANEL.coreRow, optional: true });
     } else if (m === "mem" && r.mem) rows.push({ id: "mem", h: PANEL.row });
     else if (m === "battery" && r.battery) rows.push({ id: "battery", h: PANEL.row });
-    else if (m === "gpu" && r.gpu) rows.push({ id: "gpu", h: PANEL.row });
+    else if (PERIPHERAL_KINDS.includes(m) && r[m]?.length) {
+      r[m].forEach((dev, i) => rows.push({ id: peripheralId(m, i), kind: "peripheral", dev, h: PANEL.row }));
+    } else if (m === "gpu" && r.gpu) rows.push({ id: "gpu", h: PANEL.row });
     else if (m === "net" && r.net) rows.push({ id: "net", h: PANEL.row });
     else if (m === "disk" && r.disk) rows.push({ id: "disk", h: PANEL.row });
     else if (m === "temp" && (r.battery || r.temp || r.fan)) rows.push({ id: "temp", h: PANEL.row });
@@ -218,14 +227,22 @@ export function panel(ui) {
     .child(iconButton(ui, "panel-menu", "more", "Show in… and readings", () => ui.act.menu()));
 
   const body = v_flex().px(PANEL.pad).gap(PANEL.rowGap).flex_1().min_h(0).overflow_hidden();
-  const content = r ? fitRows(panelRows(ui), ui.height).map((row) => draw[row.id]()) : [waiting(ui)];
+  const drawRow = (row) => {
+    if (row.kind === "peripheral") {
+      const d = row.dev;
+      const meta = PERIPHERAL[d.kind];
+      const icon = svg(ICON(meta.icon)).size(PANEL.icon).flex_none().text_color(d.charging ? tone(t, "battery") : t.dim);
+      return line(row.id, icon, meta.label, peripheralBar(t, d, chartW), `${d.percent}%`, textTone(t, d.level), peripheralTip(d));
+    }
+    return draw[row.id]();
+  };
+  const content = r ? fitRows(panelRows(ui), ui.height).map(drawRow) : [waiting(ui)];
   return v_flex()
     .id("root")
     .size_full()
     .min_h(0)
     .bg(t.chrome)
-    .border_t(1)
-    .border_color(t.border)
+    .when(hasTopBorder(ui), (el) => el.border_t(1).border_color(t.border))
     .on_size_change((size, cx) => ui.act.resized(size, cx))
     .child(header)
     .child(body.when(ui.stale && Boolean(r), (el) => el.opacity(0.55)).children(content));
@@ -316,6 +333,8 @@ function chargeText(battery) {
 const batteryIcon = (battery) => battery.state.toLowerCase() === "charging" ? "battery-charging" : "battery";
 const batteryTip = (battery) => `Battery ${chargeText(battery)}`;
 const batteryBar = (t, battery, width) => bar(battery.percent / 100, { width, height: 5, color: tone(t, "battery"), track: track(t) });
+const peripheralTip = (dev) => [dev.name || PERIPHERAL[dev.kind].label, chargeText(dev)].filter(Boolean).join(" · ");
+const peripheralBar = (t, dev, width) => bar(dev.percent / 100, { width, height: 5, color: tone(t, "battery", dev.level), track: track(t) });
 
 function sensorHeadline(ui) {
   const { r } = ui;
@@ -338,7 +357,7 @@ function sensorTip(r) {
 export function rail(ui) {
   const { t, r, mono } = ui;
   const items = [];
-  const add = (id, icon, value, fraction, kind, level, tip) =>
+  const add = (id, icon, value, fraction, kind, level, tip, { iconSize = 13, iconColor = t.muted } = {}) =>
     items.push(
       v_flex()
         .id(`rail-${id}`)
@@ -347,7 +366,7 @@ export function rail(ui) {
         .role("button").accessibility_label(`${tip}, open System dashboard`).tooltip(tip)
         .cursor_pointer()
         .on_click(() => ui.act.dashboard())
-        .child(svg(ICON(icon)).size(id === "battery" ? 17 : 13).flex_none().text_color(icon === "battery-charging" ? tone(t, "battery") : t.muted))
+        .child(svg(ICON(icon)).size(iconSize).flex_none().text_color(iconColor))
         .child(div().font_family(mono).text_size(10.5).text_color(textTone(t, level)).child(value))
         .when(fraction !== null, (el) => el.child(bar(fraction, { width: 22, height: 3, color: tone(t, kind, level), track: track(t) }))),
     );
@@ -355,14 +374,31 @@ export function rail(ui) {
     for (const m of ui.metrics) {
       if (m === "cpu") add("cpu", "cpu", pct(r.cpu.value).replace("%", ""), r.cpu.value, "cpu", r.cpu.level, cpuTip(r));
       if (m === "mem" && r.mem) add("mem", "memory", bytes(r.mem.used, { compact: true }), r.mem.fraction, "mem", r.mem.level, `Memory · ${memTip(r.mem)}`);
-      if (m === "battery" && r.battery) add("battery", batteryIcon(r.battery), `${r.battery.percent}%`, r.battery.percent / 100, "battery", "ok", batteryTip(r.battery));
+      if (m === "battery" && r.battery) {
+        const icon = batteryIcon(r.battery);
+        add("battery", icon, `${r.battery.percent}%`, r.battery.percent / 100, "battery", "ok", batteryTip(r.battery), {
+          iconSize: 17,
+          iconColor: icon === "battery-charging" ? tone(t, "battery") : t.muted,
+        });
+      }
+      if (PERIPHERAL_KINDS.includes(m) && r[m]?.length) {
+        const meta = PERIPHERAL[m];
+        r[m].forEach((dev, i) => {
+          add(peripheralId(m, i), meta.icon, `${dev.percent}%`, dev.percent / 100, "battery", dev.level, peripheralTip(dev), {
+            iconSize: meta.railSize,
+            iconColor: dev.charging ? tone(t, "battery") : t.muted,
+          });
+        });
+      }
       if (m === "gpu" && r.gpu) add("gpu", "gpu", pct(r.gpu.value).replace("%", ""), r.gpu.value, "gpu", r.gpu.level, gpuTip(r.gpu));
       if (m === "net" && r.net) add("net", "net", rate(r.net.rx, { compact: true }), null, "rx", "ok", `Network ↓ ${rate(r.net.rx)}  ↑ ${rate(r.net.tx)}`);
       if (m === "disk" && r.disk) add("disk", "disk", pct(r.disk.fraction), r.disk.fraction, "disk", r.disk.level, `Disk · ${diskTip(r.disk)}`);
       if (m === "top" && ui.top) add("top", "terminal", coreLoad(ui.top.cpu), null, "cpu", "ok", `Busiest terminal: ${ui.top.name} · ${coreLoad(ui.top.cpu)} CPU`);
       if (m === "temp") {
         const s = sensorHeadline(ui);
-        if (s) add("temp", s.icon, s.value, null, "temp", s.level, sensorTip(r));
+        if (s) add("temp", s.icon, s.value, null, "temp", s.level, sensorTip(r), {
+          iconColor: s.icon === "battery-charging" ? tone(t, "battery") : t.muted,
+        });
       }
     }
   }
@@ -370,8 +406,7 @@ export function rail(ui) {
     .id("root")
     .size_full()
     .bg(t.chrome)
-    .border_t(1)
-    .border_color(t.border)
+    .when(hasTopBorder(ui), (el) => el.border_t(1).border_color(t.border))
     .items_center()
     .min_h(0).pt(4)
     .when(ui.fold, el => el.child(ui.fold))
@@ -386,7 +421,7 @@ export function rail(ui) {
 // The strip: one line, for the status bar or the end of the tab bar. Readings
 // that don't fit the width are left out from the end of the person's order.
 
-const STRIP_WIDTH = { cpu: 84, mem: 58, battery: 62, gpu: 52, net: 112, disk: 50, temp: 46, top: 150 };
+const STRIP_WIDTH = { cpu: 84, mem: 58, battery: 62, mouse: 58, keyboard: 58, headphones: 58, gpu: 52, net: 112, disk: 50, temp: 46, top: 150 };
 
 export function stripItems(ui, width) {
   let room = width - 24;
@@ -396,6 +431,7 @@ export function stripItems(ui, width) {
     if (!w) continue;
     if (m === "mem" && !ui.r.mem) continue;
     if (m === "battery" && !ui.r.battery) continue;
+    if (PERIPHERAL_KINDS.includes(m) && !ui.r[m]?.length) continue;
     if (m === "gpu" && !ui.r.gpu) continue;
     if (m === "net" && !ui.r.net) continue;
     if (m === "disk" && !ui.r.disk) continue;
@@ -431,6 +467,17 @@ export function strip(ui) {
   const make = {
     cpu: () => chip("cpu", glyph("cpu"), [sparkline(r.cpu.hist, { width: 26, height: 11, color: tone(t, "cpu", r.cpu.level) }), val(pct(r.cpu.value), r.cpu.level)], cpuTip(r)),
     battery: () => chip("battery", glyph(batteryIcon(r.battery)), [val(`${r.battery.percent}%`, "ok")], batteryTip(r.battery)),
+    ...Object.fromEntries(
+      PERIPHERAL_KINDS.map((kind) => [
+        kind,
+        () => {
+          const list = r[kind];
+          const lowest = list.reduce((a, b) => (b.percent < a.percent ? b : a), list[0]);
+          const icon = svg(ICON(PERIPHERAL[kind].icon)).size(12).flex_none().text_color(lowest.charging ? tone(t, "battery") : t.dim);
+          return chip(kind, icon, [val(`${lowest.percent}%`, lowest.level)], list.map(peripheralTip).join("  ·  "));
+        },
+      ]),
+    ),
     mem: () => chip("mem", glyph("memory"), [val(bytes(r.mem.used, { compact: true }), r.mem.level)], memTip(r.mem)),
     gpu: () => chip("gpu", glyph("gpu"), [val(pct(r.gpu.value), r.gpu.level)], gpuTip(r.gpu)),
     net: () =>
@@ -509,6 +556,13 @@ export function drawer(ui) {
       if (m === "cpu") add("cpu", "cpu", pct(r.cpu.value), r.cpu.level, sparkline(r.cpu.hist, { width: 132, height: 18, color: tone(t, "cpu", r.cpu.level) }));
       if (m === "mem" && r.mem) add("mem", "mem", bytes(r.mem.used, { compact: true }), r.mem.level, memoryBar(t, r.mem, 132, 6));
       if (m === "battery" && r.battery) add("battery", "battery", `${r.battery.percent}%`, "ok", div().text_size(11).text_color(t.dim).child(r.battery.state), batteryIcon(r.battery));
+      if (PERIPHERAL_KINDS.includes(m) && r[m]?.length) {
+        const meta = PERIPHERAL[m];
+        r[m].forEach((dev, i) => {
+          const detail = [dev.name, dev.state].filter(Boolean).join(" · ");
+          add(peripheralId(m, i), m, `${dev.percent}%`, dev.level, div().text_size(11).text_color(t.dim).child(detail).truncate(), meta.icon);
+        });
+      }
       if (m === "gpu" && r.gpu) add("gpu", "gpu", pct(r.gpu.value), r.gpu.level, sparkline(r.gpu.hist, { width: 132, height: 18, color: tone(t, "gpu", r.gpu.level) }));
       if (m === "net" && r.net) add("net", "net", rate(Math.max(r.net.rx, r.net.tx), { compact: true }), "ok", mirrored(r.net.rxHist, r.net.txHist, { width: 132, height: 20, upColor: tone(t, "rx"), downColor: tone(t, "tx") }));
       if (m === "temp") {
@@ -756,6 +810,13 @@ function sections(ui, width, which) {
     if (s === "battery" && r.battery) {
       out.push(section(ui.t, "Battery", `${r.battery.percent}%`, "ok", r.battery.state, [batteryBar(ui.t, r.battery, width)], batteryIcon(r.battery)));
     }
+    if (PERIPHERAL_KINDS.includes(s) && r[s]?.length) {
+      const meta = PERIPHERAL[s];
+      for (const dev of r[s]) {
+        const detail = [dev.name, dev.state].filter(Boolean).join(" · ");
+        out.push(section(ui.t, meta.label, `${dev.percent}%`, dev.level, detail, [peripheralBar(ui.t, dev, width)], meta.icon));
+      }
+    }
     if (s === "gpu" && r.gpu) out.push(gpuSection(ui, width));
     if (s === "net" && r.net) out.push(netSection(ui, width));
     if (s === "disk" && r.disk) out.push(diskSection(ui, width));
@@ -805,7 +866,7 @@ export function dashboard(ui) {
     )
     .when(ui.fold, el => el.child(ui.fold))
     .when(Boolean(ui.overlay), (el) => el.child(iconButton(ui, "close", "x", "Close  esc", () => ui.act.close())));
-  const left = ["cpu", "mem", "battery", "gpu", "net", "disk", "temp"];
+  const left = ["cpu", "mem", "battery", "mouse", "keyboard", "headphones", "gpu", "net", "disk", "temp"];
   const right = ["terms", "procs"];
   const body = !r
     ? [v_flex().p(pad).child(waiting(ui))]

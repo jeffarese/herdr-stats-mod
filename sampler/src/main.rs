@@ -230,6 +230,8 @@ struct Sampler {
     disk_due: Cadence,
     battery: Option<Value>,
     battery_due: Cadence,
+    peripherals_rx: Option<std::sync::mpsc::Receiver<Vec<metrics::peripherals::Peripheral>>>,
+    peripherals: Vec<metrics::peripherals::Peripheral>,
     attribution: Cadence,
     seq: u64,
     host: Option<String>,
@@ -239,6 +241,8 @@ struct Sampler {
 impl Sampler {
     fn new(args: &Args, hist: Histories) -> Self {
         let terminals = args.terminals.then(|| terminals::watch(args.hc.clone(), Duration::from_secs(10)));
+        let peripherals_rx = (!args.once).then(|| metrics::peripherals::watch(Duration::from_secs(30)));
+        let peripherals = if args.once { metrics::peripherals::sample() } else { Vec::new() };
         let mut s = Self {
             cpu: CpuCollector::new(),
             cpu_sample: CpuSample::default(),
@@ -247,6 +251,8 @@ impl Sampler {
             disk_sample: None,
             battery: None,
             battery_due: Cadence::new(Duration::from_secs(30)),
+            peripherals_rx,
+            peripherals,
             temp: TempCollector::new(),
             temp_sample: TempSample::default(),
             fan: FanCollector::new(),
@@ -290,6 +296,18 @@ impl Sampler {
         }
         if self.battery_due.due(now) {
             self.battery = metrics::battery::sample();
+        }
+        if let Some(rx) = &self.peripherals_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(list) => self.peripherals = list,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.peripherals_rx = None;
+                        break;
+                    }
+                }
+            }
         }
         if self.disk_due.due(now) {
             self.disk_sample = self.disk.sample().ok().or(self.disk_sample);
@@ -372,6 +390,12 @@ impl Sampler {
             }),
         );
         put(&mut root, "battery", self.battery.clone());
+        if !self.peripherals.is_empty() {
+            root.insert(
+                "peripherals".into(),
+                Value::from(self.peripherals.iter().map(|p| p.to_json()).collect::<Vec<_>>()),
+            );
+        }
         put(&mut root, "disk", self.disk_sample.map(|d| json!({ "total": d.total, "used": d.used, "available": d.available })));
         put(&mut root, "gpu", gpu.map(|g| json!({ "busy": r3(g.busy as f64), "memory": g.memory })));
         root.insert("net".into(), json!({ "rx": net.rx.round(), "tx": net.tx.round() }));

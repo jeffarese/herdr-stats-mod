@@ -35,6 +35,7 @@ export function createFeed(deps) {
     linux: null, // counters carried between /proc reads
     dfAt: 0,
     battery: null,
+    peripherals: [],
   };
 
   async function readFile() {
@@ -44,21 +45,37 @@ export function createFeed(deps) {
     if (snap && (!state.snap || snap.t >= state.snap.t)) state.snap = snap;
   }
 
-  async function linuxBattery(read) {
+  function classifyLinuxPeripheral(name, model) {
+    const lower = `${name} ${model}`.toLowerCase();
+    if (/(keyboard|keypad|numpad|keychron|hhkb|nuphy)/.test(lower)) return "keyboard";
+    if (/(mouse|trackpad|trackball|mx master|mx anywhere|mx vertical|mx ergo)/.test(lower)) return "mouse";
+    if (/(headphone|headset|airpod|earbud|earphone|buds|beats|shokz|arctis|jabra)/.test(lower)) return "headphones";
+    return null;
+  }
+
+  async function linuxPowerSupplies(read) {
     const dir = "/sys/class/power_supply";
     const supplies = await deps.exec("ls", ["-1", dir], { timeout: 5000 }).catch(() => null);
-    if (supplies?.code !== 0) return null;
+    if (supplies?.code !== 0) return { battery: null, peripherals: [] };
+    let battery = null;
+    const peripherals = [];
     for (const name of supplies.stdout.trim().split("\n").filter(Boolean)) {
       const info = await read(`${dir}/${name}/uevent`);
       if (!info || !/^POWER_SUPPLY_TYPE=Battery$/m.test(info)) continue;
-      if (/^POWER_SUPPLY_(?:SCOPE=Device|PRESENT=0)$/m.test(info)) continue;
+      if (/^POWER_SUPPLY_PRESENT=0$/m.test(info)) continue;
       const capacity = /^POWER_SUPPLY_CAPACITY=(\d+)$/m.exec(info);
-      if (capacity && Number(capacity[1]) <= 100) {
-        const status = /^POWER_SUPPLY_STATUS=(.+)$/m.exec(info);
-        return { percent: Number(capacity[1]), state: status?.[1].toLowerCase() ?? "" };
+      if (!capacity || Number(capacity[1]) > 100) continue;
+      const percent = Number(capacity[1]);
+      const status = /^POWER_SUPPLY_STATUS=(.+)$/m.exec(info)?.[1].trim().toLowerCase() ?? "";
+      if (/^POWER_SUPPLY_SCOPE=Device$/m.test(info)) {
+        const model = /^POWER_SUPPLY_MODEL_NAME=(.+)$/m.exec(info)?.[1].trim() ?? name;
+        const kind = classifyLinuxPeripheral(name, model);
+        if (kind) peripherals.push({ kind, name: model, percent, state: status, charging: status === "charging" });
+      } else if (!battery) {
+        battery = { percent, state: status };
       }
     }
-    return null;
+    return { battery, peripherals };
   }
 
   async function readProc() {
@@ -71,12 +88,15 @@ export function createFeed(deps) {
     let df = null;
     if (now - state.dfAt > 30_000) {
       state.dfAt = now;
-      [state.battery, df] = await Promise.all([
-        linuxBattery(read),
+      const [power, dfOut] = await Promise.all([
+        linuxPowerSupplies(read),
         deps.exec("df", ["-kP", "/"], { timeout: 5000 }).then((r) => r.stdout, () => null),
       ]);
+      state.battery = power.battery;
+      state.peripherals = power.peripherals;
+      df = dfOut;
     }
-    state.linux = linuxSnapshot(state.linux, { stat, meminfo, netdev, loadavg, uptime, hostname, df, battery: state.battery }, now);
+    state.linux = linuxSnapshot(state.linux, { stat, meminfo, netdev, loadavg, uptime, hostname, df, battery: state.battery, peripherals: state.peripherals }, now);
     state.snap = state.linux.snap;
   }
 

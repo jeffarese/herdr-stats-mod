@@ -20,7 +20,15 @@ const dts = candidates.find((p) => existsSync(p));
 test("the views only call methods gpui-kit has", { skip: !dts && "no gpui-kit.d.ts here" }, () => {
   const source = readFileSync(dts, "utf8");
   const known = new Set([...source.matchAll(/^\s+([a-z_][a-z0-9_]*)\s*(?:<[^>]*>)?\s*\(/gm)].map((m) => m[1]));
-  const snap = JSON.parse(readFileSync(new URL("./fixtures/snapshot.json", import.meta.url), "utf8"));
+  const snap = {
+    ...JSON.parse(readFileSync(new URL("./fixtures/snapshot.json", import.meta.url), "utf8")),
+    battery: { percent: 80, state: "charging" },
+    peripherals: [
+      { kind: "mouse", name: "MX Master 3S", percent: 30, state: "charging", charging: true },
+      { kind: "keyboard", name: "Keychron V2 Max", percent: 84, state: "discharging", charging: false },
+      { kind: "headphones", name: "AirPods Pro", percent: 18, state: "L 18% · R 22%", charging: false },
+    ],
+  };
   const r = readings(snap);
   // Every optional part filled in, so every branch of every view is drawn.
   const rows = terminalRows(r.terms, { panes: [], agents: [], spaces: [], terminals: [] }).map((x) => ({ ...x, where: "api › tests", title: "Retry", process: "cargo", focused: true }));
@@ -30,7 +38,7 @@ test("the views only call methods gpui-kit has", { skip: !dts && "no gpui-kit.d.
     r,
     rows,
     top: busiest(rows),
-    metrics: ["cpu", "mem", "gpu", "net", "disk", "temp", "top"],
+    metrics: ["cpu", "mem", "battery", "mouse", "keyboard", "headphones", "gpu", "net", "disk", "temp", "top"],
     dashKey: "⌘⌥S",
     sel: 0,
     handle: {},

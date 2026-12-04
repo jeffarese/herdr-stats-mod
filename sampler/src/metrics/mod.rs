@@ -5,6 +5,7 @@
 //! state does no allocation worth measuring.
 
 pub mod battery;
+pub mod peripherals;
 pub mod cpu;
 pub mod disk;
 pub mod fan;
