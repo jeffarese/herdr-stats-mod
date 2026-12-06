@@ -8,6 +8,8 @@ dashboard's footer shows.
 - Windows: `bin/herdr-stats-sampler.ps1` samples CPU (per core), memory, disk, network, NVIDIA GPU
   use, temperature and fans (through nvml.dll when present), and each terminal's CPU and memory
   through `hc`. It writes the same snapshot as the Rust sampler, run by `powershell.exe`.
+- Windows sensors: the CPU's temperature from MSI Afterburner's shared memory while it runs, the
+  system SSD's from the disk itself, and the battery of Bluetooth keyboards, mice and headphones.
 
 ## 0.1.2
 

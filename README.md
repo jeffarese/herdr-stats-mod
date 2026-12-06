@@ -104,6 +104,10 @@ On Linux without the binary, the mod reads `/proc` itself: CPU, memory, network,
 with no GPU, temperatures or per-terminal use. On Windows, `bin/herdr-stats-sampler.ps1` runs the
 same one-second loop with Win32 counters, NVIDIA NVML (when present), and `hc` terminal
 attribution, writing to `~/.cache/herdr-stats/snapshot.json`.
+Windows has no unprivileged way to read the CPU's temperature: the sampler takes it from MSI
+Afterburner's shared memory while Afterburner runs, and shows none otherwise. The system SSD's
+temperature comes from the disk itself, and Bluetooth keyboards, mice and headphones report their
+battery, with no elevation needed for either.
 
 ### What the numbers mean
 

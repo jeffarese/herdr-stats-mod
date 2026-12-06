@@ -5,6 +5,11 @@
 # network, NVIDIA GPU + temperature + fan (via nvml.dll when present),
 # per-terminal process attribution (via hc), and top processes on demand.
 #
+# Sensors Windows gives no unprivileged way to read are taken where they already are:
+# the CPU's temperature from MSI Afterburner's shared memory while Afterburner runs (it has the
+# driver), the system SSD's from the storage reliability counters, and Bluetooth batteries
+# (keyboard, mouse, headphones) from the devices' battery property.
+#
 #   powershell -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass \
 #     -File herdr-stats-sampler.ps1 --dir <folder> [--interval 1000] [--lifetime 540000] [--idle 30000]
 #   powershell -NoProfile -ExecutionPolicy Bypass -File herdr-stats-sampler.ps1 --once
@@ -81,6 +86,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Management;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -206,6 +213,17 @@ namespace HerdrStatsWin {
 
         [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
         public static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
+
+        public const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x2D1400;
+        public const uint IOCTL_STORAGE_GET_DEVICE_NUMBER = 0x2D1080;
+        public const int StorageDeviceTemperatureProperty = 52;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool DeviceIoControl(IntPtr device, uint code, byte[] inBuf, int inSize, byte[] outBuf, int outSize, out int returned, IntPtr overlapped);
     }
 
     public sealed class NvmlReader {
@@ -356,6 +374,223 @@ namespace HerdrStatsWin {
         }
     }
 
+    // MSI Afterburner's monitoring shared memory (MAHM 2.0): one entry per reading, each with a
+    // source id. 0x80 is the CPU's temperature, one entry per core plus maybe an overall one.
+    public sealed class AfterburnerReader {
+        private const uint SIGNATURE = 0x4D41484D; // "MAHM"
+        private const uint SRC_CPU_TEMPERATURE = 0x80;
+
+        public bool ReadCpuTemp(out double? max, out double? avg) {
+            max = null;
+            avg = null;
+            try {
+                using (MemoryMappedFile mmf = MemoryMappedFile.OpenExisting("MAHMSharedMemory", MemoryMappedFileRights.Read))
+                using (MemoryMappedViewAccessor v = mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read)) {
+                    if (v.ReadUInt32(0) != SIGNATURE || v.ReadUInt32(4) < 0x20000) return false;
+                    uint header = v.ReadUInt32(8);
+                    uint count = v.ReadUInt32(12);
+                    uint size = v.ReadUInt32(16);
+                    int stamp = v.ReadInt32(20);
+                    // Afterburner rewrites the time with every poll; an old one means it stopped polling.
+                    long nowUnix = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                    if (stamp > 0 && Math.Abs(nowUnix - stamp) > 30) return false;
+                    if (size < 1324 || count > 4096) return false;
+                    double hottest = double.MinValue;
+                    double sum = 0;
+                    int n = 0;
+                    for (uint i = 0; i < count; i++) {
+                        long o = header + (long)i * size;
+                        if (v.ReadUInt32(o + 1320) != SRC_CPU_TEMPERATURE) continue;
+                        double t = v.ReadSingle(o + 1300);
+                        if (double.IsNaN(t) || t <= 0 || t >= 150) continue;
+                        if (t > hottest) hottest = t;
+                        sum += t;
+                        n++;
+                    }
+                    if (n == 0) return false;
+                    max = hottest;
+                    // Afterburner gives every core the package's reading; an average equal to the
+                    // hottest says nothing more, so it is left out.
+                    avg = hottest - sum / n >= 0.5 ? (double?)(sum / n) : null;
+                    return true;
+                }
+            } catch {
+                return false;
+            }
+        }
+    }
+
+    public sealed class Peripheral {
+        public string Kind;
+        public string Name;
+        public int Percent;
+    }
+
+    // Slow readings, refreshed on a thread of their own: WMI takes a few hundred milliseconds.
+    public sealed class SlowSensors {
+        private const string BatteryKey = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2"; // DEVPKEY_Bluetooth_Battery
+        private static readonly Regex Keyboard = new Regex(@"keyboard|keychron|\bkeys\b|\bkbd\b", RegexOptions.IgnoreCase);
+        private static readonly Regex Mouse = new Regex(@"mouse|mx master|mx anywhere|trackball|trackpad", RegexOptions.IgnoreCase);
+        private static readonly Regex Headphones = new Regex(@"headphone|headset|airpods|buds|earbuds|wh-1000|wf-1000|bose|jabra|beats|pods", RegexOptions.IgnoreCase);
+
+        private readonly object _lock = new object();
+        private double? _ssd;
+        private List<Peripheral> _peripherals = new List<Peripheral>();
+        private int _systemDisk = -2; // -2: not looked up yet, -1: unknown
+        private volatile bool _stop;
+
+        public void Start() {
+            Thread t = new Thread(Run);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        public void Stop() { _stop = true; }
+
+        public double? Ssd { get { lock (_lock) return _ssd; } }
+
+        public List<Peripheral> Peripherals { get { lock (_lock) return new List<Peripheral>(_peripherals); } }
+
+        private void Run() {
+            bool batteryRead = false;
+            long lastBattery = 0;
+            while (!_stop) {
+                double? ssd = ReadSsd();
+                lock (_lock) _ssd = ssd;
+                long now = (long)Native.GetTickCount64();
+                if (!batteryRead || now - lastBattery >= 60000) {
+                    batteryRead = true;
+                    lastBattery = now;
+                    List<Peripheral> list = ReadBatteries();
+                    lock (_lock) _peripherals = list;
+                }
+                for (int s = 0; s < 120 && !_stop; s++) Thread.Sleep(250);
+            }
+        }
+
+        // Opens a device with no access rights: enough for the storage queries below, and allowed
+        // without elevation. Returns IntPtr.Zero when it can't.
+        private static IntPtr OpenDevice(string path) {
+            IntPtr h = Native.CreateFileW(path, 0, 3 /* share read+write */, IntPtr.Zero, 3 /* OPEN_EXISTING */, 0, IntPtr.Zero);
+            return h == new IntPtr(-1) ? IntPtr.Zero : h;
+        }
+
+        private int SystemDisk() {
+            if (_systemDisk != -2) return _systemDisk;
+            _systemDisk = -1;
+            try {
+                string drive = Path.GetPathRoot(Environment.SystemDirectory).TrimEnd('\\');
+                IntPtr h = OpenDevice("\\\\.\\" + drive);
+                if (h != IntPtr.Zero) {
+                    try {
+                        byte[] outBuf = new byte[12];
+                        int got;
+                        if (Native.DeviceIoControl(h, Native.IOCTL_STORAGE_GET_DEVICE_NUMBER, null, 0, outBuf, outBuf.Length, out got, IntPtr.Zero) && got >= 8) {
+                            _systemDisk = BitConverter.ToInt32(outBuf, 4);
+                            return _systemDisk;
+                        }
+                    } finally {
+                        Native.CloseHandle(h);
+                    }
+                }
+            } catch { }
+            try {
+                string drive = Path.GetPathRoot(Environment.SystemDirectory).TrimEnd('\\');
+                string wql = "ASSOCIATORS OF {Win32_LogicalDisk.DeviceID='" + drive + "'} WHERE AssocClass=Win32_LogicalDiskToPartition";
+                using (ManagementObjectSearcher q = new ManagementObjectSearcher("root\\cimv2", wql)) {
+                    foreach (ManagementBaseObject o in q.Get()) {
+                        _systemDisk = Convert.ToInt32(o["DiskIndex"], CultureInfo.InvariantCulture);
+                        break;
+                    }
+                }
+            } catch { }
+            return _systemDisk;
+        }
+
+        // The disk's own temperature report (NVMe, and SATA drives whose driver passes it on).
+        private static double? DiskTemperature(int disk) {
+            IntPtr h = OpenDevice("\\\\.\\PhysicalDrive" + disk.ToString(CultureInfo.InvariantCulture));
+            if (h == IntPtr.Zero) return null;
+            try {
+                byte[] query = new byte[12];
+                BitConverter.GetBytes(Native.StorageDeviceTemperatureProperty).CopyTo(query, 0);
+                byte[] outBuf = new byte[512];
+                int got;
+                if (!Native.DeviceIoControl(h, Native.IOCTL_STORAGE_QUERY_PROPERTY, query, query.Length, outBuf, outBuf.Length, out got, IntPtr.Zero)) return null;
+                if (got < 28 || BitConverter.ToUInt16(outBuf, 12) == 0) return null;
+                double t = BitConverter.ToInt16(outBuf, 26); // TemperatureInfo[0].Temperature, Celsius
+                return t > 0 && t < 150 ? (double?)t : null;
+            } finally {
+                Native.CloseHandle(h);
+            }
+        }
+
+        // The system disk's temperature: asked of the disk itself, which needs no elevation; else
+        // the storage reliability counters, which do (and then the hottest disk if the system
+        // disk can't be told).
+        private double? ReadSsd() {
+            int systemDisk = SystemDisk();
+            if (systemDisk >= 0) {
+                double? own = DiskTemperature(systemDisk);
+                if (own.HasValue) return own;
+            }
+            try {
+                int system = SystemDisk();
+                double? hottest = null;
+                double? sys = null;
+                using (ManagementObjectSearcher q = new ManagementObjectSearcher("root\\Microsoft\\Windows\\Storage", "SELECT * FROM MSFT_PhysicalDisk")) {
+                    foreach (ManagementObject d in q.Get()) {
+                        int id;
+                        int.TryParse(Convert.ToString(d["DeviceId"], CultureInfo.InvariantCulture), out id);
+                        foreach (ManagementBaseObject r in d.GetRelated("MSFT_StorageReliabilityCounter")) {
+                            object raw = r["Temperature"];
+                            if (raw == null) continue;
+                            double t = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
+                            if (t <= 0 || t >= 150) continue;
+                            if (!hottest.HasValue || t > hottest.Value) hottest = t;
+                            if (id == system) sys = t;
+                        }
+                    }
+                }
+                return sys ?? hottest;
+            } catch {
+                return null;
+            }
+        }
+
+        private static List<Peripheral> ReadBatteries() {
+            List<Peripheral> list = new List<Peripheral>();
+            try {
+                using (ManagementObjectSearcher q = new ManagementObjectSearcher("root\\cimv2", "SELECT * FROM Win32_PnPEntity WHERE PNPClass = 'Bluetooth' AND Present = TRUE")) {
+                    foreach (ManagementObject d in q.Get()) {
+                        string name = Convert.ToString(d["Name"], CultureInfo.InvariantCulture) ?? "";
+                        string kind = Keyboard.IsMatch(name) ? "keyboard" : Mouse.IsMatch(name) ? "mouse" : Headphones.IsMatch(name) ? "headphones" : null;
+                        if (kind == null) continue;
+                        try {
+                            ManagementBaseObject input = d.GetMethodParameters("GetDeviceProperties");
+                            input["devicePropertyKeys"] = new string[] { BatteryKey };
+                            ManagementBaseObject output = d.InvokeMethod("GetDeviceProperties", input, null);
+                            ManagementBaseObject[] props = output["deviceProperties"] as ManagementBaseObject[];
+                            if (props == null) continue;
+                            foreach (ManagementBaseObject p in props) {
+                                object data = p["Data"];
+                                if (data == null) continue;
+                                int pct = Convert.ToInt32(data, CultureInfo.InvariantCulture);
+                                if (pct < 0 || pct > 100) continue;
+                                Peripheral item = new Peripheral();
+                                item.Kind = kind;
+                                item.Name = name;
+                                item.Percent = pct;
+                                list.Add(item);
+                            }
+                        } catch { }
+                    }
+                }
+            } catch { }
+            return list;
+        }
+    }
+
     public sealed class ProcEntry {
         public int Pid;
         public int Ppid;
@@ -389,6 +624,10 @@ namespace HerdrStatsWin {
         private readonly string _version;
         private readonly string _host;
         private readonly NvmlReader _nvml;
+        private readonly AfterburnerReader _afterburner = new AfterburnerReader();
+        private readonly SlowSensors _slow = new SlowSensors();
+        private double? _cpuTemp;
+        private double? _cpuTempAvg;
         private readonly Queue<double> _histCpu = new Queue<double>();
         private readonly Queue<double> _histMem = new Queue<double>();
         private readonly Queue<double> _histGpu = new Queue<double>();
@@ -437,6 +676,7 @@ namespace HerdrStatsWin {
             string envHost = Environment.GetEnvironmentVariable("HERDR_STATS_HOST");
             _host = !string.IsNullOrEmpty(envHost) ? envHost : Environment.MachineName;
             _nvml = new NvmlReader();
+            _slow.Start();
 
             if (!string.IsNullOrEmpty(resumePath)) {
                 ResumeHistory(resumePath);
@@ -459,6 +699,7 @@ namespace HerdrStatsWin {
 
         public void Stop() {
             _stopWatcher = true;
+            _slow.Stop();
         }
 
         public static long NowMs() {
@@ -983,6 +1224,9 @@ namespace HerdrStatsWin {
             if (tickNow - _lastSlowTick >= 2000) {
                 _lastSlowTick = tickNow;
                 _gpuTemp = gpuTemp;
+                double? cpuT, cpuAvg;
+                if (_afterburner.ReadCpuTemp(out cpuT, out cpuAvg)) { _cpuTemp = cpuT; _cpuTempAvg = cpuAvg; }
+                else { _cpuTemp = null; _cpuTempAvg = null; }
                 _fans = gpuFans ?? new List<double[]>();
             }
             if (tickNow - _lastDiskTick >= 10000) {
@@ -1059,9 +1303,25 @@ namespace HerdrStatsWin {
             }
             sb.Append(",\"net\":{\"rx\":"); sb.Append(R0(rx));
             sb.Append(",\"tx\":"); sb.Append(R0(tx));
-            sb.Append("},\"temp\":{\"cpu\":null,\"cpu_avg\":null,\"gpu\":");
+            double? ssd = _slow.Ssd;
+            sb.Append("},\"temp\":{\"cpu\":");
+            sb.Append(_cpuTemp.HasValue ? R1(_cpuTemp.Value) : "null");
+            sb.Append(",\"cpu_avg\":");
+            sb.Append(_cpuTempAvg.HasValue ? R1(_cpuTempAvg.Value) : "null");
+            sb.Append(",\"gpu\":");
             sb.Append(_gpuTemp.HasValue ? R1(_gpuTemp.Value) : "null");
-            sb.Append(",\"soc\":null,\"ssd\":null,\"battery\":null},\"fans\":[");
+            sb.Append(",\"soc\":null,\"ssd\":");
+            sb.Append(ssd.HasValue ? R1(ssd.Value) : "null");
+            sb.Append(",\"battery\":null},\"peripherals\":[");
+            List<Peripheral> peripherals = _slow.Peripherals;
+            for (int i = 0; i < peripherals.Count; i++) {
+                if (i > 0) sb.Append(',');
+                sb.Append("{\"kind\":"); WriteEscaped(sb, peripherals[i].Kind);
+                sb.Append(",\"name\":"); WriteEscaped(sb, peripherals[i].Name);
+                sb.Append(",\"percent\":"); sb.Append(peripherals[i].Percent.ToString(Inv));
+                sb.Append(",\"state\":\"\",\"charging\":false}");
+            }
+            sb.Append("],\"fans\":[");
             for (int i = 0; i < _fans.Count; i++) {
                 if (i > 0) sb.Append(',');
                 sb.Append("{\"rpm\":"); sb.Append(R0(_fans[i][0]));
@@ -1164,7 +1424,7 @@ namespace HerdrStatsWin {
 }
 '@
 
-Add-Type -TypeDefinition $CSharp -ReferencedAssemblies @('System.Web.Extensions')
+Add-Type -TypeDefinition $CSharp -ReferencedAssemblies @('System.Web.Extensions', 'System.Core', 'System.Management')
 
 if ($Once) {
     $sampler = New-Object HerdrStatsWin.Sampler($Version, $null, $false, $HcPath)
