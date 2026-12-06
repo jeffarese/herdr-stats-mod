@@ -5,7 +5,7 @@ import { createFeed, SAMPLER_LIFETIME, SAMPLER_IDLE } from "../mods/herdr-stats/
 
 const SNAP = JSON.parse(readFileSync(new URL("./fixtures/snapshot.json", import.meta.url), "utf8"));
 
-function harness({ platform = "macos", bin = "/app/mods/herdr-stats/bin/herdr-stats-sampler", file = null } = {}) {
+function harness({ platform = "macos", bin = "/app/mods/herdr-stats/bin/herdr-stats-sampler", binArgs = [], dir = "/home/me/Library/Caches/herdr-stats", file = null } = {}) {
   const h = {
     clock: SNAP.t,
     file,
@@ -17,7 +17,8 @@ function harness({ platform = "macos", bin = "/app/mods/herdr-stats/bin/herdr-st
   h.feed = createFeed({
     platform,
     bin,
-    dir: "/home/me/Library/Caches/herdr-stats",
+    binArgs,
+    dir,
     interval: 1000,
     now: () => h.clock,
     readTextFile: async (path) => {
@@ -179,7 +180,23 @@ test("Linux without the binary reads /proc itself and never execs a sampler", as
   assert.deepEqual(h.execs.map((e) => e.cmd), ["ls", "df"]);
 });
 
-test("Windows: no source, and nothing is started", async () => {
+test("Windows uses powershell.exe with the .ps1 sampler and cmd.exe to touch check-in files", async () => {
+  const ps1 = "C:\\Users\\me\\.config\\herdr-app\\mods\\herdr-stats\\bin\\herdr-stats-sampler.ps1";
+  const binArgs = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", ps1];
+  const h = harness({ platform: "windows", bin: "powershell.exe", binArgs, dir: "C:\\Users\\me\\.cache\\herdr-stats" });
+  assert.equal(h.feed.source, "sampler");
+  assert.equal(h.feed.ensure(h.spawn), true);
+  assert.equal(h.execs[0].cmd, "powershell.exe");
+  assert.deepEqual(h.execs[0].args, [...binArgs, "--dir", "C:\\Users\\me\\.cache\\herdr-stats", "--interval", "1000", "--lifetime", String(SAMPLER_LIFETIME), "--idle", String(SAMPLER_IDLE)]);
+  await h.feed.checkIn();
+  await h.feed.wantDetail();
+  assert.deepEqual(h.execs.slice(1).map((e) => [e.cmd, ...e.args]), [
+    ["cmd.exe", "/d", "/c", "copy", "/y", "/b", "NUL", "C:\\Users\\me\\.cache\\herdr-stats\\alive"],
+    ["cmd.exe", "/d", "/c", "copy", "/y", "/b", "NUL", "C:\\Users\\me\\.cache\\herdr-stats\\want-detail"],
+  ]);
+});
+
+test("unknown platform without a binary: no source, and nothing is started", async () => {
   const h = harness({ platform: "windows", bin: null });
   assert.equal(h.feed.source, "none");
   assert.equal(h.feed.ensure(h.spawn), false);

@@ -51,8 +51,8 @@ It copies `mods/herdr-stats` into `~/.config/herdr-app/mods`, checks it with `he
 binds **⌥⌘S** to the dashboard (unless that key is already yours), and opens the dashboard.
 Click **Show in…** there to keep the stats on screen. Run it again to update.
 
-It needs the Herdr app (tested with 0.1.16) on an Apple Silicon Mac or on Linux, and `python3`
-for the installer. From a clone, `./install.sh` does the same.
+It needs the Herdr app (tested with 0.1.16) on an Apple Silicon Mac, Linux, or Windows (`python3`
+for the installer on macOS/Linux). From a clone, `./install.sh` does the same.
 
 ## Where it shows
 
@@ -101,7 +101,9 @@ about 500 KB), through Herdr's `exec`. Once a second the sampler writes a snapsh
   while the dashboard is open.
 
 On Linux without the binary, the mod reads `/proc` itself: CPU, memory, network, disk and load,
-with no GPU, temperatures or per-terminal use.
+with no GPU, temperatures or per-terminal use. On Windows, `bin/herdr-stats-sampler.ps1` runs the
+same one-second loop with Win32 counters, NVIDIA NVML (when present), and `hc` terminal
+attribution, writing to `~/.cache/herdr-stats/snapshot.json`.
 
 ### What the numbers mean
 

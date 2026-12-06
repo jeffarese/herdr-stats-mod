@@ -3,6 +3,12 @@
 The mod and its sampler share one version: the sampler's (`sampler/Cargo.toml`), which the
 dashboard's footer shows.
 
+## Unreleased
+
+- Windows: `bin/herdr-stats-sampler.ps1` samples CPU (per core), memory, disk, network, NVIDIA GPU
+  use, temperature and fans (through nvml.dll when present), and each terminal's CPU and memory
+  through `hc`. It writes the same snapshot as the Rust sampler, run by `powershell.exe`.
+
 ## 0.1.2
 
 First public release.

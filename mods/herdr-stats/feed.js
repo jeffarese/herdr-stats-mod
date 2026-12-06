@@ -21,7 +21,9 @@ export const SAMPLER_IDLE = 30_000;
  */
 export function createFeed(deps) {
   const interval = deps.interval ?? 1000;
-  const file = `${deps.dir}/snapshot.json`;
+  const win = deps.platform === "windows";
+  const joinPath = (name) => (win ? `${deps.dir.replace(/\//g, "\\")}\\${name}` : `${deps.dir}/${name}`);
+  const file = joinPath("snapshot.json");
   const state = {
     snap: null,
     readAt: 0,
@@ -135,7 +137,9 @@ export function createFeed(deps) {
     state.running = true;
     spawn(async () => {
       try {
-        const r = await deps.exec(deps.bin, ["--dir", deps.dir, "--interval", String(interval), "--lifetime", String(SAMPLER_LIFETIME), "--idle", String(SAMPLER_IDLE)], {
+        const dir = win ? deps.dir.replace(/\//g, "\\") : deps.dir;
+        const args = [...(deps.binArgs ?? []), "--dir", dir, "--interval", String(interval), "--lifetime", String(SAMPLER_LIFETIME), "--idle", String(SAMPLER_IDLE)];
+        const r = await deps.exec(deps.bin, args, {
           timeout: SAMPLER_LIFETIME + 45_000,
         });
         state.error = r.code === 0 ? null : (r.stderr || `exit ${r.code}`).trim();
@@ -151,6 +155,14 @@ export function createFeed(deps) {
     return true;
   }
 
+  function touch(name) {
+    const target = joinPath(name);
+    if (win) {
+      return deps.exec("cmd.exe", ["/d", "/c", "copy", "/y", "/b", "NUL", target], { timeout: 5000 }).catch(() => null);
+    }
+    return deps.exec("touch", [target], { timeout: 5000 }).catch(() => null);
+  }
+
   /**
    * The dashboard asks for the per-process list while it is open: the sampler
    * lists processes only while `want-detail` is fresh. `touch` rather than a
@@ -160,7 +172,7 @@ export function createFeed(deps) {
   async function wantDetail() {
     if (!deps.bin || deps.now() - state.detailAt < DETAIL_EVERY) return;
     state.detailAt = deps.now();
-    await deps.exec("touch", [`${deps.dir}/want-detail`], { timeout: 5000 }).catch(() => null);
+    await touch("want-detail");
   }
 
   /**
@@ -173,7 +185,7 @@ export function createFeed(deps) {
   async function checkIn() {
     if (!deps.bin || deps.now() - state.aliveAt < CHECK_IN_EVERY) return;
     state.aliveAt = deps.now();
-    await deps.exec("touch", [`${deps.dir}/alive`], { timeout: 5000 }).catch(() => null);
+    await touch("alive");
   }
 
   return {

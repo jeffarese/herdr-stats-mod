@@ -88,15 +88,24 @@ export default class Stats extends View {
 
   deps() {
     const platform = window()?.platform ?? "macos";
+    const win = platform === "windows";
     return {
       exec,
       readTextFile,
       now: () => Date.now(),
       platform,
       interval: 1000,
-      dir: platform === "macos" ? `${home()}/Library/Caches/herdr-stats` : `${home()}/.cache/herdr-stats`,
-      // Herdr's macOS build is Apple Silicon only, and so is this binary. Linux reads /proc.
-      bin: platform === "macos" ? `${appHome()}/mods/herdr-stats/bin/herdr-stats-sampler` : null,
+      dir:
+        platform === "macos"
+          ? `${home()}/Library/Caches/herdr-stats`
+          : win
+            ? `${home()}\\.cache\\herdr-stats`
+            : `${home()}/.cache/herdr-stats`,
+      // macOS uses the bundled Apple Silicon binary; Windows runs the PowerShell/Win32 sampler; Linux reads /proc.
+      bin: platform === "macos" ? `${appHome()}/mods/herdr-stats/bin/herdr-stats-sampler` : win ? "powershell.exe" : null,
+      binArgs: win
+        ? ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", `${appHome()}\\mods\\herdr-stats\\bin\\herdr-stats-sampler.ps1`]
+        : [],
     };
   }
 
@@ -141,7 +150,7 @@ export default class Stats extends View {
   problem() {
     const f = this.feed;
     if (!f) return null;
-    if (f.source === "none") return { text: "Needs macOS or Linux", detail: "There is no sampler for this system yet." };
+    if (f.source === "none") return { text: "Needs macOS, Linux or Windows", detail: "There is no sampler for this system yet." };
     if (f.error && f.stale()) return { text: "The sampler didn't start", detail: f.error };
     return null;
   }
