@@ -26,8 +26,9 @@ export function createFeed(deps) {
   const file = joinPath("snapshot.json");
   const state = {
     snap: null,
-    readAt: 0,
+    readAt: -Infinity,
     reading: null,
+    generation: 0,
     launchedAt: 0,
     launches: 0,
     running: false,
@@ -80,20 +81,21 @@ export function createFeed(deps) {
     return { battery, peripherals };
   }
 
-  async function readProc() {
+  async function readProc(generation) {
     const now = deps.now();
     const read = (p) => deps.readTextFile(p).catch(() => null);
     const [stat, meminfo, netdev, loadavg, uptime, hostname] = await Promise.all(
       ["/proc/stat", "/proc/meminfo", "/proc/net/dev", "/proc/loadavg", "/proc/uptime", "/proc/sys/kernel/hostname"].map(read),
     );
-    if (!stat) return;
+    if (!stat || generation !== state.generation) return;
     let df = null;
     if (now - state.dfAt > 30_000) {
-      state.dfAt = now;
       const [power, dfOut] = await Promise.all([
         linuxPowerSupplies(read),
         deps.exec("df", ["-kP", "/"], { timeout: 5000 }).then((r) => r.stdout, () => null),
       ]);
+      if (generation !== state.generation) return;
+      state.dfAt = now;
       state.battery = power.battery;
       state.peripherals = power.peripherals;
       df = dfOut;
@@ -106,13 +108,17 @@ export function createFeed(deps) {
 
   /** The latest snapshot; reads at most about once per interval, whoever asks. */
   async function read() {
-    if (state.reading) return state.reading;
-    if (state.snap && deps.now() - state.readAt < interval * 0.6) return state.snap;
+    // When the owning view closes, Herdr may drop a read without settling it.
+    // Allow slower Linux power and disk probes their full timeout before retrying.
+    const age = deps.now() - state.readAt;
+    if (state.reading && age >= 0 && age < (useProc() ? 12000 : 5000)) return state.reading;
+    if (age >= 0 && age < interval * 0.6) return state.snap;
     state.readAt = deps.now();
-    state.reading = (useProc() ? readProc() : readFile())
+    const generation = ++state.generation;
+    state.reading = (useProc() ? readProc(generation) : readFile())
       .then(() => state.snap)
       .finally(() => {
-        state.reading = null;
+        if (generation === state.generation) state.reading = null;
       });
     return state.reading;
   }

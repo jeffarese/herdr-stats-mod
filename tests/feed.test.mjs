@@ -202,3 +202,35 @@ test("unknown platform without a binary: no source, and nothing is started", asy
   assert.equal(h.feed.ensure(h.spawn), false);
   assert.equal(await h.feed.read(), null);
 });
+
+test("a dropped read cannot freeze all panels or clear a newer read", async () => {
+  let now = SNAP.t;
+  const reads = [];
+  const feed = createFeed({
+    platform: "macos", dir: "/d", now: () => now,
+    readTextFile: () => new Promise(resolve => reads.push(resolve)),
+  });
+  const abandoned = feed.read();
+  now += 5000;
+  const retry = feed.read();
+  assert.equal(reads.length, 2);
+  reads[0](null);
+  await abandoned;
+  now += 1000;
+  const shared = feed.read();
+  assert.equal(reads.length, 2);
+  reads[1](JSON.stringify(SNAP));
+  assert.equal((await retry).seq, 42);
+  assert.equal((await shared).seq, 42);
+});
+
+test("copies also share missing snapshots during startup", async () => {
+  const h = harness();
+  await h.feed.read();
+  h.clock += 250;
+  await h.feed.read();
+  assert.equal(h.reads, 1);
+  h.clock += 750;
+  await h.feed.read();
+  assert.equal(h.reads, 2);
+});
