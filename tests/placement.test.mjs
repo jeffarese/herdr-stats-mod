@@ -163,3 +163,18 @@ test("a copy of Herdr's layout gets a free name", () => {
   assert.equal(place.copyName("main", ["main"]), "main-stats");
   assert.equal(place.copyName("main", ["main", "main-stats", "main-stats-2"]), "main-stats-3");
 });
+
+test("a customized status row still takes chips after its original block is gone", () => {
+  const layout = { type: "column", children: [
+    { type: "block", content: { tab: "active" } },
+    { type: "row", id: "another-wrap-status", size: { px: 28 }, children: [
+      { type: "block", id: "weather", content: { mod: "weather" } },
+      { type: "block", id: "clock", content: { mod: "clock" } },
+    ] },
+  ] };
+  const next = place.addSpot(layout, "status");
+  assert.equal(next.children.length, 2);
+  assert.equal(next.children[1].children[2].content.mod, "herdr-stats");
+  assert.ok(next.children[1].children[2].size.px > 0);
+  assert.deepEqual(place.removeSpot(next, "status"), layout);
+});

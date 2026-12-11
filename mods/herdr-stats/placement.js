@@ -159,6 +159,13 @@ function insertBeside(root, spot, test) {
 }
 
 function insertStatus(root) {
+  // A custom status row can outlive the original workspace-status block.
+  // Keep the other chips in place and avoid adding a second bar under the terminal.
+  const row = findNode(root, n => n.type === "row" && /-wrap-status$/.test(n.id) && n.children?.length)?.node;
+  if (row && !row.children.some(n => modOf(n) === "workspace-status" || n.id === "status")) {
+    row.children.push(block("status", { px: SIZES.status }));
+    return root;
+  }
   const bar = (n) => n.type === "block" && (modOf(n) === "workspace-status" || (n.id === "status" && !ours(n)));
   if (insertBeside(root, "status", bar)) return root;
   // No status bar: a line of its own under the column that holds the tabs.
