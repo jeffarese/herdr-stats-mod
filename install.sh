@@ -1,8 +1,9 @@
 #!/bin/sh
 # Install the herdr-stats mod into the Herdr app, update it, or take it out.
 #
-#   ./install.sh            copy mods/herdr-stats in, bind ⌥⌘S, open the dashboard
-#   ./install.sh --remove   take it out of your layouts, stop its sampler, delete it
+#   ./install.sh              copy mods/herdr-stats in, bind ⌥⌘S, open the dashboard
+#   ./install.sh --fan-helper install the root LaunchDaemon for AppleSMC fan control (macOS)
+#   ./install.sh --remove     take it out of your layouts, stop its sampler, delete it
 #
 # Without a clone, the script fetches the rest itself:
 #
@@ -29,10 +30,24 @@ if [ ! -f "$here/mods/herdr-stats/main.js" ] || [ ! -f "$here/scripts/install.py
   here=$tmp
 fi
 
+if [ "${1:-}" = "--fan-helper" ]; then
+  [ "$(uname -s)" = Darwin ] || { echo "The fan helper is supported on macOS only." >&2; exit 1; }
+  fan_bin="$dest/bin/herdr-stats-fan"
+  [ -x "$fan_bin" ] || fan_bin="$here/mods/herdr-stats/bin/herdr-stats-fan"
+  [ -x "$fan_bin" ] || { echo "No fan helper binary found at $fan_bin. Run ./install.sh first." >&2; exit 1; }
+  sudo "$fan_bin" install
+  echo "Installed the herdr-stats fan control helper."
+  exit 0
+fi
+
 if [ "${1:-}" = "--remove" ]; then
   python3 "$here/scripts/install.py" layouts remove
   python3 "$here/scripts/install.py" keys remove
   python3 "$here/scripts/install.py" sampler stop
+  if [ "$(uname -s)" = Darwin ] && [ -x /Library/PrivilegedHelperTools/herdr-stats-fan ]; then
+    echo "Removing the privileged fan helper (may ask for your password)…"
+    sudo /Library/PrivilegedHelperTools/herdr-stats-fan uninstall || true
+  fi
   rm -rf "$dest"
   case "$(uname -s)" in
     Darwin) rm -rf "$HOME/Library/Caches/herdr-stats" ;;
@@ -48,14 +63,27 @@ mkdir -p "$dest/bin"
 cp "$here"/mods/herdr-stats/*.js "$here"/mods/herdr-stats/*.json "$here"/mods/herdr-stats/*.svg "$dest/"
 if [ "$(uname -s)" = Darwin ]; then
   bin="$here/mods/herdr-stats/bin/herdr-stats-sampler"
-  if [ ! -x "$bin" ] && command -v cargo >/dev/null 2>&1 && [ -f "$here/sampler/Cargo.toml" ]; then
+  fan_bin="$here/mods/herdr-stats/bin/herdr-stats-fan"
+  if { [ ! -x "$bin" ] || [ ! -x "$fan_bin" ]; } && command -v cargo >/dev/null 2>&1 && [ -f "$here/sampler/Cargo.toml" ]; then
     sh "$here/scripts/build-sampler.sh"
   fi
   [ -x "$bin" ] || { echo "No sampler binary at $bin, and no cargo to build it." >&2; exit 1; }
-  # Beside, then renamed over: a sampler running from the old file keeps it until it retires.
+  # Beside, then renamed over: if the binary changed, retire the old sampler so the new one starts right away.
+  sampler_changed=0
+  if [ ! -f "$dest/bin/herdr-stats-sampler" ] || ! cmp -s "$bin" "$dest/bin/herdr-stats-sampler"; then
+    sampler_changed=1
+  fi
   cp "$bin" "$dest/bin/.herdr-stats-sampler.new"
   chmod +x "$dest/bin/.herdr-stats-sampler.new"
   mv -f "$dest/bin/.herdr-stats-sampler.new" "$dest/bin/herdr-stats-sampler"
+  if [ $sampler_changed = 1 ]; then
+    python3 "$here/scripts/install.py" sampler stop
+  fi
+  if [ -x "$fan_bin" ]; then
+    cp "$fan_bin" "$dest/bin/.herdr-stats-fan.new"
+    chmod +x "$dest/bin/.herdr-stats-fan.new"
+    mv -f "$dest/bin/.herdr-stats-fan.new" "$dest/bin/herdr-stats-fan"
+  fi
 fi
 
 if [ -x "$app" ]; then "$app" check "$dest"; fi

@@ -4,6 +4,7 @@
 
 import { currentSidebar, sidebarButton } from "./sidebar-rail.js";
 import { View } from "gpui-kit";
+import { SliderState } from "gpui-base";
 import {
   exec,
   readTextFile,
@@ -28,14 +29,18 @@ import {
   keys,
 } from "herdr";
 import { sharedFeed } from "./feed.js";
-import { readings, terminalRows, busiest, DEFAULT_METRICS, METRICS } from "./model.js";
+import { createFanClient } from "./fans.js";
+import { readings, terminalRows, busiest, DEFAULT_METRICS, METRICS, sliderToRpm, rpmToSlider } from "./model.js";
 import { MOD, SPOTS, SIZES, spotsIn, available, toggleSpot, copyName, blockId, findNode } from "./placement.js";
 import { chord } from "./format.js";
 import * as views from "./views.js";
 
 const METRICS_KEY = "herdr-stats.metrics.v3";
+const FAN_LINKED_KEY = "herdr-stats.fans.linked";
 const SHIPPED = ["main", "terminals", "win98"]; // until installed.json says otherwise
-const MENU = { width: 270, height: 602 };
+const MENU = { width: 270, height: 662 };
+const FANS_POPUP = { width: 332, height: 372 };
+const MAX_FAN_SLIDERS = 4;
 const DEFAULT_SIZE = { left: [268, SIZES.left], right: [300, SIZES.right], status: [SIZES.status, 28], tabs: [SIZES.tabs, 42], float: [200, 200] };
 
 export function chosenMetrics() {
@@ -76,7 +81,10 @@ export default class Stats extends View {
     if (this.view === "menu") return;
 
     this.handle = cx.focus_handle();
-    if (this.view === "dashboard") {
+    if (this.view === "fans") {
+      this.initFans(cx);
+    }
+    if (this.view === "dashboard" || this.view === "fans") {
       cx.spawn(async (cx) => {
         await cx.sleep(30);
         this.handle.focus();
@@ -84,6 +92,156 @@ export default class Stats extends View {
     }
     cx.timer.every(1000, (cx) => this.tick(cx));
     this.tick(cx);
+  }
+
+  initFans(cx) {
+    const platform = window()?.platform ?? "macos";
+    this.fanClient = createFanClient({
+      exec,
+      platform,
+      bin: platform === "macos" ? `${appHome()}/mods/herdr-stats/bin/herdr-stats-fan` : null,
+    });
+    const savedLinked = shared(FAN_LINKED_KEY);
+    this.fanState = {
+      linked: typeof savedLinked === "boolean" ? savedLinked : true,
+      busy: null,
+      error: null,
+      safety: null,
+      installed: null,
+      overrideFans: null,
+      dragging: {},
+    };
+    this.linkedSlider = SliderState.new({ min: 0, max: 1000, step: 1, value: 0 });
+    this.linkedSlider.on("change", (v, cx) => {
+      const fans = this.currentFans();
+      if (!fans.length) return;
+      const range = this.linkedRange(fans);
+      this.fanState.dragging.all = sliderToRpm(v, range.min, range.max);
+      cx.notify();
+    });
+    this.linkedSlider.on("release", (v, cx) => {
+      const fans = this.currentFans();
+      delete this.fanState.dragging.all;
+      if (!fans.length) return;
+      const range = this.linkedRange(fans);
+      const rpm = sliderToRpm(v, range.min, range.max);
+      this.runFanAction(cx, "Applying…", () => this.fanClient.setAll(rpm));
+    });
+    this.fanSliders = Array.from({ length: MAX_FAN_SLIDERS }, (_, idx) => {
+      const s = SliderState.new({ min: 0, max: 1000, step: 1, value: 0 });
+      s.on("change", (v, cx) => {
+        const fan = this.currentFans()[idx];
+        if (!fan) return;
+        this.fanState.dragging[fan.id] = sliderToRpm(v, fan.min, fan.max);
+        cx.notify();
+      });
+      s.on("release", (v, cx) => {
+        const fan = this.currentFans()[idx];
+        if (!fan) return;
+        delete this.fanState.dragging[fan.id];
+        const rpm = sliderToRpm(v, fan.min, fan.max);
+        this.runFanAction(cx, "Applying…", () => this.fanClient.setTargets([{ id: fan.id, rpm }]));
+      });
+      return s;
+    });
+    cx.spawn(async (cx) => {
+      await this.refreshFanHelper(cx);
+    });
+  }
+
+  currentFans() {
+    const snapFans = readings(this.feed?.snap ?? null)?.fan?.fans ?? [];
+    const helperFans = this.fanState?.overrideFans;
+    if (!helperFans?.length) return snapFans;
+    // Prefer fresh RPM from the 1s snapshot while keeping helper mode/target when newer.
+    return helperFans.map((hf, i) => {
+      const sf = snapFans.find((f) => f.id === hf.id) ?? snapFans[i];
+      return {
+        ...hf,
+        rpm: sf ? sf.rpm : hf.rpm,
+        fraction: sf ? sf.fraction : hf.fraction,
+      };
+    });
+  }
+
+  linkedRange(fans) {
+    const mins = fans.map((f) => f.min).filter(Number.isFinite);
+    const maxs = fans.map((f) => f.max).filter(Number.isFinite);
+    const min = mins.length ? Math.max(...mins) : 0;
+    const max = maxs.length ? Math.min(...maxs) : 6000;
+    return { min, max: max > min ? max : min + 1000 };
+  }
+
+  syncFanSliders() {
+    if (this.view !== "fans" || !this.fanState) return;
+    const fans = this.currentFans();
+    if (!fans.length) return;
+    if (this.fanState.dragging.all === undefined && this.linkedSlider) {
+      const range = this.linkedRange(fans);
+      const ref = fans.reduce((a, f) => a + (Number.isFinite(f.target) ? f.target : f.rpm), 0) / fans.length;
+      this.linkedSlider.set_value(rpmToSlider(ref, range.min, range.max));
+    }
+    fans.slice(0, MAX_FAN_SLIDERS).forEach((fan, idx) => {
+      if (this.fanState.dragging[fan.id] !== undefined) return;
+      const ref = Number.isFinite(fan.target) ? fan.target : fan.rpm;
+      this.fanSliders?.[idx]?.set_value(rpmToSlider(ref, fan.min, fan.max));
+    });
+  }
+
+  async refreshFanHelper(cx) {
+    if (!this.fanClient?.supported()) return;
+    const snapCtrl = this.feed?.snap?.fan_control;
+    if (snapCtrl && !snapCtrl.installed && !snapCtrl.socket) {
+      this.fanState.installed = false;
+      cx.notify();
+      return;
+    }
+    const res = await this.fanClient.status();
+    if (res?.ok) {
+      this.fanState.installed = true;
+      this.fanState.error = null;
+      this.fanState.safety = res.safety_tripped ?? null;
+      if (Array.isArray(res.fans) && res.fans.length) {
+        this.fanState.overrideFans = readings({ fans: res.fans })?.fan?.fans ?? null;
+      }
+      this.syncFanSliders();
+    } else if (snapCtrl && !snapCtrl.installed) {
+      this.fanState.installed = false;
+    } else if (/cannot connect|no such file|ENOENT/i.test(res?.error ?? "")) {
+      this.fanState.installed = false;
+    }
+    cx.notify();
+  }
+
+  runFanAction(cx, label, fn) {
+    if (!this.fanState || this.fanState.busy) return;
+    this.fanState.busy = label;
+    this.fanState.error = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const res = await fn();
+        if (res?.ok) {
+          this.fanState.error = null;
+          this.fanState.safety = res.safety_tripped ?? null;
+          if (res.uninstalled) {
+            this.fanState.installed = false;
+            this.fanState.overrideFans = null;
+          } else {
+            this.fanState.installed = true;
+            if (Array.isArray(res.fans) && res.fans.length) {
+              this.fanState.overrideFans = readings({ fans: res.fans })?.fan?.fans ?? null;
+            }
+          }
+          this.syncFanSliders();
+        } else if (!res?.cancelled) {
+          this.fanState.error = res?.error ?? "Fan control failed";
+        }
+      } finally {
+        this.fanState.busy = null;
+        cx.notify();
+      }
+    });
   }
 
   deps() {
@@ -119,10 +277,15 @@ export default class Stats extends View {
     cx.spawn(async (cx) => {
       const snap = await this.feed.read();
       if (this.view === "dashboard") this.feed.wantDetail();
+      if (this.view === "fans") {
+        // Clear optimistic helper override once the 1s snapshot catches up.
+        if (snap?.fans?.length && !this.fanState?.busy) this.fanState.overrideFans = null;
+        this.syncFanSliders();
+      }
       const key = snap ? `${snap.t}:${this.feed.stale()}` : `none:${this.feed.error ?? ""}:${this.feed.launches}`;
       if (key === this.seen) return;
       const now = Date.now();
-      const away = window()?.active === false && this.view !== "dashboard";
+      const away = window()?.active === false && this.view !== "dashboard" && this.view !== "fans";
       if (snap && this.seen && away && now - this.drawnAt < 5000) return;
       this.seen = key;
       this.drawnAt = now;
@@ -136,6 +299,7 @@ export default class Stats extends View {
 
   variant(width, height) {
     if (this.view === "menu") return "menu";
+    if (this.view === "fans") return "fans";
     if (this.view === "dashboard") return "dashboard";
     if (placement()) return "drawer";
     const spot = props()?.spot;
@@ -196,6 +360,7 @@ export default class Stats extends View {
   actions(rows) {
     return {
       dashboard: () => this.openDashboard(),
+      fans: () => this.openFans(),
       menu: () => this.openMenu(),
       close: () => props()?.overlay && closeOverlay(props().overlay),
       go: (row) => this.go(row),
@@ -208,13 +373,33 @@ export default class Stats extends View {
       },
       place: (spot) => this.place(spot),
       metric: (id) => this.toggleMetric(id),
+      fanPreset: (id, cx) => {
+        if (id === "auto") return this.runFanAction(cx, "Restoring Auto…", () => this.fanClient.setAuto());
+        const wasAuto = !this.currentFans().some((f) => f.mode === "manual");
+        return this.runFanAction(cx, wasAuto ? "Unlocking fans…" : "Applying…", () => this.fanClient.setPreset(id));
+      },
+      fanLink: (cx) => {
+        if (!this.fanState) return;
+        this.fanState.linked = !this.fanState.linked;
+        setShared(FAN_LINKED_KEY, this.fanState.linked);
+        this.syncFanSliders();
+        cx.notify();
+      },
+      fanInstall: (cx) => this.runFanAction(cx, "Installing helper…", () => this.fanClient.install()),
+      fanUninstall: (cx) => this.runFanAction(cx, "Removing helper…", () => this.fanClient.uninstall()),
     };
   }
 
   openDashboard() {
     if (this.view === "dashboard") return;
-    if (this.view === "menu" && props()?.overlay) closeOverlay(props().overlay);
+    if ((this.view === "menu" || this.view === "fans") && props()?.overlay) closeOverlay(props().overlay);
     run("mod.open", { name: MOD });
+  }
+
+  openFans() {
+    if (this.view === "fans") return;
+    if (this.view === "menu" && props()?.overlay) closeOverlay(props().overlay);
+    openOverlay({ mod: MOD, kind: "popup", width: FANS_POPUP.width, height: FANS_POPUP.height, at: "pointer", props: { view: "fans" } });
   }
 
   openMenu() {
@@ -230,10 +415,11 @@ export default class Stats extends View {
 
   key(e, cx, rows) {
     const k = e.key;
+    if (k === "escape") return props()?.overlay && closeOverlay(props().overlay);
+    if (this.view === "fans") return;
     if (k === "down" || k === "j") this.sel = Math.min(rows.length - 1, this.sel + 1);
     else if (k === "up" || k === "k") this.sel = Math.max(0, this.sel - 1);
     else if (k === "enter") return this.go(rows[this.sel]);
-    else if (k === "escape") return props()?.overlay && closeOverlay(props().overlay);
     else return;
     cx.stop_propagation();
     cx.notify();
@@ -293,12 +479,15 @@ export default class Stats extends View {
     if (this.view === "menu") {
       const name = shared("layout");
       const copying = typeof name === "string" && this.shipped.has(name);
+      const snap = this.feed?.snap ?? null;
+      const r = readings(snap);
       return views.menu({
         t,
         // In its popup the menu fills it; placed anywhere else (a floating block) it keeps its width.
         width: props()?.overlay ? null : MENU.width,
         spots: this.spotStates(),
         metrics: chosenMetrics(),
+        canControlFans: window()?.platform === "macos" && Boolean(r?.fan),
         note: copying ? `Herdr's own layouts are read-only, so your first pick makes a copy (${copyName(name, layouts())}) and shows it.` : null,
         dashKey: (() => {
           const b = keys().find((k) => k.section === "global" && k.action === `mod.open:${MOD}`);
@@ -308,10 +497,26 @@ export default class Stats extends View {
           place: (spot) => this.place(spot),
           metric: (id) => this.toggleMetric(id),
           dashboard: () => this.openDashboard(),
+          fans: () => this.openFans(),
         },
       });
     }
     const ui = this.ui(t);
+    if (this.view === "fans") {
+      const fans = this.currentFans();
+      const installed = this.fanState?.installed ?? ui.r?.fanControl?.installed ?? false;
+      return views.fansPopup({
+        ...ui,
+        width: props()?.overlay ? null : FANS_POPUP.width,
+        fans,
+        fanRange: fans.length ? this.linkedRange(fans) : null,
+        fanInstalled: Boolean(installed),
+        fanSupported: window()?.platform === "macos",
+        fanState: this.fanState,
+        linkedSlider: this.linkedSlider,
+        fanSliders: this.fanSliders ?? [],
+      });
+    }
     const variant = this.variant(ui.width, ui.height);
     if (!this.view && !ui.placement && !["status", "tabs"].includes(ui.spot)) {
       const dock = currentSidebar(MOD);

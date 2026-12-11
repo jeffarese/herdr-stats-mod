@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { world } from "herdr";
 import { methods, nodes } from "gpui-kit";
+import { SliderState } from "gpui-base";
 import * as views from "../mods/herdr-stats/views.js";
 import { readings, terminalRows, busiest } from "../mods/herdr-stats/model.js";
 
@@ -22,6 +23,11 @@ test("the views only call methods gpui-kit has", { skip: !dts && "no gpui-kit.d.
   const known = new Set([...source.matchAll(/^\s+([a-z_][a-z0-9_]*)\s*(?:<[^>]*>)?\s*\(/gm)].map((m) => m[1]));
   const snap = {
     ...JSON.parse(readFileSync(new URL("./fixtures/snapshot.json", import.meta.url), "utf8")),
+    fans: [
+      { id: 0, rpm: 2800, min: 2300, max: 7800, target: 2800, fraction: 0.36, mode: "manual" },
+      { id: 1, rpm: 3100, min: 2300, max: 7800, target: 3100, fraction: 0.4, mode: "auto" },
+    ],
+    fan_control: { installed: true, socket: true },
     battery: { percent: 80, state: "charging" },
     peripherals: [
       { kind: "mouse", name: "MX Master 3S", percent: 30, state: "charging", charging: true },
@@ -38,7 +44,7 @@ test("the views only call methods gpui-kit has", { skip: !dts && "no gpui-kit.d.
     r,
     rows,
     top: busiest(rows),
-    metrics: ["cpu", "mem", "battery", "mouse", "keyboard", "headphones", "gpu", "net", "disk", "temp", "top"],
+    metrics: ["cpu", "mem", "battery", "mouse", "keyboard", "headphones", "gpu", "net", "disk", "temp", "fan", "top"],
     dashKey: "⌘⌥S",
     sel: 0,
     handle: {},
@@ -55,7 +61,43 @@ test("the views only call methods gpui-kit has", { skip: !dts && "no gpui-kit.d.
     views.dashboard({ ...base, width: 860, height: 640, overlay: "o1" }),
     views.dashboard({ ...base, width: 500, height: 640 }),
     views.column({ ...base, width: 300, height: 800 }),
-    views.menu({ ...base, spots: { left: { on: true, enabled: true }, right: { on: false, enabled: false, why: "no" }, status: { on: false, enabled: true }, tabs: { on: false, enabled: true }, float: { on: false, enabled: true } }, note: "n" }),
+    views.menu({ ...base, canControlFans: true, spots: { left: { on: true, enabled: true }, right: { on: false, enabled: false, why: "no" }, status: { on: false, enabled: true }, tabs: { on: false, enabled: true }, float: { on: false, enabled: true } }, note: "n" }),
+    views.fansPopup({
+      ...base,
+      width: 332,
+      overlay: "o2",
+      fans: r.fan.fans,
+      fanRange: { min: 2300, max: 7800 },
+      fanInstalled: false,
+      fanSupported: true,
+      fanState: { linked: true, busy: null, error: "err", safety: null, dragging: {} },
+      linkedSlider: SliderState.new({ min: 0, max: 1000, value: 400 }),
+      fanSliders: [SliderState.new({ min: 0, max: 1000, value: 400 }), SliderState.new({ min: 0, max: 1000, value: 500 })],
+    }),
+    views.fansPopup({
+      ...base,
+      width: 332,
+      overlay: "o3",
+      fans: r.fan.fans,
+      fanRange: { min: 2300, max: 7800 },
+      fanInstalled: true,
+      fanSupported: true,
+      fanState: { linked: true, busy: "Applying…", error: "err", safety: "Safety tripped", dragging: {} },
+      linkedSlider: SliderState.new({ min: 0, max: 1000, value: 400 }),
+      fanSliders: [SliderState.new({ min: 0, max: 1000, value: 400 }), SliderState.new({ min: 0, max: 1000, value: 500 })],
+    }),
+    views.fansPopup({
+      ...base,
+      width: 332,
+      overlay: "o4",
+      fans: r.fan.fans,
+      fanRange: { min: 2300, max: 7800 },
+      fanInstalled: true,
+      fanSupported: true,
+      fanState: { linked: false, busy: null, error: null, safety: null, dragging: { 0: 4500 } },
+      linkedSlider: SliderState.new({ min: 0, max: 1000, value: 400 }),
+      fanSliders: [SliderState.new({ min: 0, max: 1000, value: 400 }), SliderState.new({ min: 0, max: 1000, value: 500 })],
+    }),
   ];
   const used = new Set();
   for (const tree of trees) for (const m of methods(tree)) used.add(m);

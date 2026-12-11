@@ -2,14 +2,14 @@
 // what clicks do) and returns elements; main.js decides which one a copy is.
 
 import { div, svg, image } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, Slider, SliderTrack, SliderIndicator, SliderThumb } from "gpui-base";
 import { alpha, sparkline, mirrored, bar, stacked, coreCells, cellsIn } from "./charts.js";
 import { bytes, rate, pct, cores as coreLoad, degrees, uptime, rpm } from "./format.js";
-import { METRICS, PERIPHERAL_KINDS, poolCores, busiest } from "./model.js";
+import { METRICS, PERIPHERAL_KINDS, FAN_PRESETS, activePreset, poolCores, busiest } from "./model.js";
 import { SPOTS } from "./placement.js";
 
 const ICON = (name) => `mods/herdr-stats/${name}.svg`;
-const HUE = { cpu: "ansi4", mem: "ansi5", battery: "ansi2", gpu: "ansi2", disk: "ansi6", rx: "ansi6", tx: "ansi4" };
+const HUE = { cpu: "ansi4", mem: "ansi5", battery: "ansi2", gpu: "ansi2", disk: "ansi6", fan: "ansi6", rx: "ansi6", tx: "ansi4" };
 const PERIPHERAL = {
   mouse: { label: "Mouse", icon: "mouse", railSize: 14 },
   keyboard: { label: "Keyboard", icon: "keyboard", railSize: 15 },
@@ -76,6 +76,7 @@ function panelRows(ui) {
     else if (m === "net" && r.net) rows.push({ id: "net", h: PANEL.row });
     else if (m === "disk" && r.disk) rows.push({ id: "disk", h: PANEL.row });
     else if (m === "temp" && (r.battery || r.temp || r.fan)) rows.push({ id: "temp", h: PANEL.row });
+    else if (m === "fan" && r.fan) rows.push({ id: "fan", h: PANEL.row });
     else if (m === "top" && ui.top) rows.push({ id: "top", h: PANEL.row });
   }
   return rows;
@@ -108,7 +109,7 @@ export function panel(ui) {
   const chartW = Math.max(16, inner - PANEL.icon - PANEL.gap - (labels ? PANEL.label + PANEL.gap : 0) - PANEL.gap - PANEL.value);
   const lead = PANEL.icon + PANEL.gap + (labels ? PANEL.label + PANEL.gap : 0);
 
-  const line = (id, icon, label, chart, value, valueColor, tooltip) =>
+  const line = (id, icon, label, chart, value, valueColor, tooltip, onClick = () => ui.act.dashboard()) =>
     h_flex()
       .id(`row-${id}`)
       .h(PANEL.row)
@@ -117,7 +118,7 @@ export function panel(ui) {
       .gap(PANEL.gap)
       .rounded(6)
       .cursor_pointer()
-      .on_click(() => ui.act.dashboard())
+      .on_click(onClick)
       .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
       .child(icon)
       .when(labels, (el) => el.child(div().w(PANEL.label).flex_none().truncate().text_size(11.5).text_color(t.muted).child(label)))
@@ -169,6 +170,17 @@ export function panel(ui) {
         `↓ ${rate(r.net.rx)}  ↑ ${rate(r.net.tx)}`,
       ),
     disk: () => line("disk", glyph("disk"), "Disk", bar(r.disk.fraction, { width: chartW, height: 5, color: tone(t, "disk", r.disk.level), track: track(t) }), pct(r.disk.fraction), textTone(t, r.disk.level), diskTip(r.disk)),
+    fan: () =>
+      line(
+        "fan",
+        svg(ICON("fan")).size(PANEL.icon).flex_none().text_color(r.fan.manual ? t.accent : t.dim),
+        "Fans",
+        bar(r.fan.fraction, { width: chartW, height: 5, color: tone(t, "fan", r.fan.level), track: track(t) }),
+        rpm(r.fan.rpm).replace(" rpm", ""),
+        textTone(t, r.fan.level),
+        `${fanTip(r.fan)} · Click to control`,
+        () => ui.act.fans(),
+      ),
     // No label or value column here: the icon, then each sensor as "CPU 82°", as many as fit.
     temp: () =>
       h_flex()
@@ -293,6 +305,12 @@ const memTip = (m) =>
     .join(" · ");
 const gpuTip = (g) => [`GPU ${pct(g.value)}`, g.memory ? `${bytes(g.memory)} in use` : null].filter(Boolean).join(" · ");
 const diskTip = (d) => `${bytes(d.used)} used of ${bytes(d.total)} · ${bytes(d.available)} free`;
+const fanTip = (f) => {
+  const parts = (f.fans ?? []).map((x, i) => `Fan ${i + 1} ${rpm(x.rpm)}${x.mode === "manual" ? " (manual)" : ""}`);
+  if (!parts.length) return f.count > 1 ? `Fastest fan ${rpm(f.rpm)}` : `Fan ${rpm(f.rpm)}`;
+  return parts.join(" · ");
+};
+const exactRpm = (r) => (Number.isFinite(r) ? `${String(Math.round(r)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} rpm` : "–");
 const SHORT = { Battery: "Bat" };
 const SENSOR_GAP = 10;
 
@@ -305,7 +323,7 @@ export function sensorReadings(ui, width) {
   const { t, r, mono } = ui;
   const items = (r.temp?.sensors ?? []).map((s) => ({ id: s.name.toLowerCase(), name: SHORT[s.name] ?? s.name, value: degrees(s.value), level: s.level }));
   if (r.battery) items.unshift({ id: "charge", icon: batteryIcon(r.battery), value: `${r.battery.percent}%`, level: "ok" });
-  if (r.fan && r.fan.rpm >= 1) items.push({ id: "fan", icon: "fan", value: rpm(r.fan.rpm).replace(" rpm", ""), level: r.fan.level });
+  if (r.fan) items.push({ id: "fan", icon: "fan", value: rpm(r.fan.rpm).replace(" rpm", ""), level: r.fan.level, manual: r.fan.manual, interactive: true });
   const out = [];
   let used = 0;
   for (const it of items) {
@@ -318,7 +336,19 @@ export function sensorReadings(ui, width) {
         .flex_none()
         .gap(3)
         .items_center()
-        .child(it.icon ? svg(ICON(it.icon)).size(11).flex_none().text_color(t.dim) : div().text_size(11).text_color(t.dim).child(it.name))
+        .when(it.interactive, (el) =>
+          el
+            .rounded(4)
+            .px(2)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover))
+            .tooltip(`${fanTip(r.fan)} · Click to control`)
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              ui.act.fans?.();
+            }),
+        )
+        .child(it.icon ? svg(ICON(it.icon)).size(11).flex_none().text_color(it.manual ? t.accent : t.dim) : div().text_size(11).text_color(t.dim).child(it.name))
         .child(div().font_family(mono).text_size(11.5).text_color(textTone(t, it.level)).child(it.value)),
     );
   }
@@ -357,15 +387,15 @@ function sensorTip(r) {
 export function rail(ui) {
   const { t, r, mono } = ui;
   const items = [];
-  const add = (id, icon, value, fraction, kind, level, tip, { iconSize = 13, iconColor = t.muted } = {}) =>
+  const add = (id, icon, value, fraction, kind, level, tip, { iconSize = 13, iconColor = t.muted, onClick = () => ui.act.dashboard(), actionLabel = "open System dashboard" } = {}) =>
     items.push(
       v_flex()
         .id(`rail-${id}`)
         .items_center().flex_none()
         .gap(3)
-        .role("button").accessibility_label(`${tip}, open System dashboard`).tooltip(tip)
+        .role("button").accessibility_label(`${tip}, ${actionLabel}`).tooltip(tip)
         .cursor_pointer()
-        .on_click(() => ui.act.dashboard())
+        .on_click(onClick)
         .child(svg(ICON(icon)).size(iconSize).flex_none().text_color(iconColor))
         .child(div().font_family(mono).text_size(10.5).text_color(textTone(t, level)).child(value))
         .when(fraction !== null, (el) => el.child(bar(fraction, { width: 22, height: 3, color: tone(t, kind, level), track: track(t) }))),
@@ -400,6 +430,13 @@ export function rail(ui) {
           iconColor: s.icon === "battery-charging" ? tone(t, "battery") : t.muted,
         });
       }
+      if (m === "fan" && r.fan) {
+        add("fan", "fan", rpm(r.fan.rpm).replace(" rpm", ""), r.fan.fraction, "fan", r.fan.level, `${fanTip(r.fan)} · Click to control`, {
+          iconColor: r.fan.manual ? t.accent : t.muted,
+          onClick: () => ui.act.fans(),
+          actionLabel: "control fans",
+        });
+      }
     }
   }
   return v_flex()
@@ -421,7 +458,7 @@ export function rail(ui) {
 // The strip: one line, for the status bar or the end of the tab bar. Readings
 // that don't fit the width are left out from the end of the person's order.
 
-const STRIP_WIDTH = { cpu: 84, mem: 58, battery: 62, mouse: 58, keyboard: 58, headphones: 58, gpu: 52, net: 112, disk: 50, temp: 46, top: 150 };
+const STRIP_WIDTH = { cpu: 84, mem: 58, battery: 62, mouse: 58, keyboard: 58, headphones: 58, gpu: 52, net: 112, disk: 50, temp: 46, fan: 54, top: 150 };
 
 export function stripItems(ui, width) {
   let room = width - 24;
@@ -436,6 +473,7 @@ export function stripItems(ui, width) {
     if (m === "net" && !ui.r.net) continue;
     if (m === "disk" && !ui.r.disk) continue;
     if (m === "temp" && !sensorHeadline(ui)) continue;
+    if (m === "fan" && !ui.r.fan) continue;
     if (m === "top" && !ui.top) continue;
     if (room - w < 0) continue;
     room -= w + 14;
@@ -458,7 +496,7 @@ export function strip(ui) {
       .rounded(5)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .on_click(() => (id === "top" ? ui.act.go(ui.top) : ui.act.dashboard()))
+      .on_click(() => (id === "top" ? ui.act.go(ui.top) : id === "fan" ? ui.act.fans() : ui.act.dashboard()))
       .tooltip(tip)
       .when(Boolean(icon), (el) => el.child(icon))
       .children(kids);
@@ -497,6 +535,13 @@ export function strip(ui) {
       const s = sensorHeadline(ui);
       return chip("temp", glyph(s.icon), [val(s.value, s.level)], sensorTip(r));
     },
+    fan: () =>
+      chip(
+        "fan",
+        svg(ICON("fan")).size(12).flex_none().text_color(r.fan.manual ? t.accent : t.dim),
+        [val(rpm(r.fan.rpm).replace(" rpm", ""), r.fan.level)],
+        `${fanTip(r.fan)} · Click to control`,
+      ),
     top: () =>
       chip(
         "top",
@@ -531,7 +576,7 @@ export function drawer(ui) {
   if (!at?.vertical) return strip({ ...ui, spot: "float", width: 420 });
   const right = at.edge === "right";
   const rows = [];
-  const add = (id, label, value, level, detail, icon) => {
+  const add = (id, label, value, level, detail, icon, onClick = () => ui.act.dashboard()) => {
     const chip = v_flex()
       .w(46)
       .flex_none()
@@ -546,7 +591,7 @@ export function drawer(ui) {
         .gap(10)
         .items_center()
         .cursor_pointer()
-        .on_click(() => ui.act.dashboard())
+        .on_click(onClick)
         // Herdr shows only `peek` px beside the edge: the figures go on that side.
         .children(right ? [more, chip] : [chip, more]),
     );
@@ -568,6 +613,17 @@ export function drawer(ui) {
       if (m === "temp") {
         const s = sensorHeadline(ui);
         if (s) add("temp", s.icon === "temp" ? "temp" : "battery", s.value, s.level, div().text_size(11).text_color(t.dim).child(sensorTip(r)).truncate());
+      }
+      if (m === "fan" && r.fan) {
+        add(
+          "fan",
+          "fan",
+          rpm(r.fan.rpm).replace(" rpm", ""),
+          r.fan.level,
+          div().text_size(11).text_color(t.dim).child(r.fan.manual ? "Manual · click to control" : "Auto · click to control").truncate(),
+          "fan",
+          () => ui.act.fans(),
+        );
       }
     }
   }
@@ -689,30 +745,85 @@ export function diskSection(ui, width) {
 
 export function sensorSection(ui, width) {
   const { t, r } = ui;
-  const chips = (r.temp?.sensors ?? []).map((s) => [s.name, degrees(s.value), s.level]);
-  if (r.temp?.avg !== null && r.temp?.avg !== undefined && chips.length) chips.splice(1, 0, ["CPU average", degrees(r.temp.avg), "ok"]);
-  if (r.fan) chips.push([r.fan.count > 1 ? "Fastest fan" : "Fan", rpm(r.fan.rpm), r.fan.level]);
-  if (r.battery) chips.unshift(["Battery charge", chargeText(r.battery), "ok"]);
+  const chips = (r.temp?.sensors ?? []).map((s) => ({ name: s.name, value: degrees(s.value), level: s.level }));
+  if (r.temp?.avg !== null && r.temp?.avg !== undefined && chips.length) chips.splice(1, 0, { name: "CPU average", value: degrees(r.temp.avg), level: "ok" });
+  if (r.fan) {
+    chips.push({
+      id: "sensor-fan-chip",
+      icon: "fan",
+      manual: r.fan.manual,
+      name: r.fan.manual ? (r.fan.count > 1 ? "Fans · Manual" : "Fan · Manual") : r.fan.count > 1 ? "Fastest fan" : "Fan",
+      value: rpm(r.fan.rpm),
+      level: r.fan.level,
+      tip: `${fanTip(r.fan)} · Click to control`,
+      onClick: () => ui.act?.fans?.(),
+    });
+  }
+  if (r.battery) chips.unshift({ name: "Battery charge", value: chargeText(r.battery), level: "ok" });
   return section(t, "Sensors", null, "ok", "", [
     h_flex()
       .w(width)
       .flex_wrap()
       .gap(6)
       .children(
-        chips.map(([name, value, level]) =>
+        chips.map((c) =>
           h_flex()
+            .when(Boolean(c.id), (el) => el.id(c.id))
             .h(26)
             .px(9)
             .gap(6)
             .items_center()
             .rounded(7)
-            .bg(alpha(t.foreground, 0.05))
+            .bg(c.manual ? alpha(t.accent, 0.14) : alpha(t.foreground, 0.05))
             .text_size(11.5)
-            .child(div().text_color(t.muted).child(name))
-            .child(div().font_family(ui.mono).text_color(textTone(t, level)).child(value)),
+            .when(Boolean(c.onClick), (el) =>
+              el
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .tooltip(c.tip)
+                .on_click(c.onClick),
+            )
+            .when(Boolean(c.icon), (el) => el.child(svg(ICON(c.icon)).size(12).flex_none().text_color(c.manual ? t.accent : t.muted)))
+            .child(div().text_color(c.manual ? t.foreground : t.muted).child(c.name))
+            .child(div().font_family(ui.mono).text_color(textTone(t, c.level)).child(c.value)),
         ),
       ),
   ]);
+}
+
+export function fanSection(ui, width) {
+  const { t, r, mono } = ui;
+  const f = r.fan;
+  const rows = (f.fans?.length ? f.fans : [{ id: 0, rpm: f.rpm, fraction: f.fraction, mode: f.manual ? "manual" : "auto", level: f.level }]).map((fan, i) =>
+    v_flex()
+      .gap(4)
+      .child(
+        h_flex()
+          .items_center()
+          .justify_between()
+          .text_size(11.5)
+          .child(div().text_color(t.muted).child(`Fan ${i + 1}${fan.mode === "manual" ? " · manual" : ""}`))
+          .child(div().font_family(mono).text_color(textTone(t, fan.level)).child(exactRpm(fan.rpm))),
+      )
+      .child(bar(fan.fraction, { width, height: 6, color: tone(t, "fan", fan.level), track: track(t) })),
+  );
+  const controlBtn = h_flex()
+    .id("fan-section-control")
+    .h(26)
+    .px(9)
+    .gap(6)
+    .items_center()
+    .rounded(7)
+    .border(1)
+    .border_color(t.border)
+    .text_size(11.5)
+    .text_color(t.muted)
+    .cursor_pointer()
+    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .on_click(() => ui.act?.fans?.())
+    .child(svg(ICON("fan")).size(12).flex_none().text_color(f.manual ? t.accent : t.muted))
+    .child("Control fans…");
+  return section(t, "Fans", rpm(f.rpm), f.level, f.manual ? "manual" : "auto", [...rows, h_flex().child(controlBtn)], "fan");
 }
 
 const COLS = { cpu: 56, mem: 64, procs: 40 };
@@ -821,6 +932,7 @@ function sections(ui, width, which) {
     if (s === "net" && r.net) out.push(netSection(ui, width));
     if (s === "disk" && r.disk) out.push(diskSection(ui, width));
     if (s === "temp" && (r.battery || r.temp || r.fan)) out.push(sensorSection(ui, width));
+    if (s === "fan" && r.fan) out.push(fanSection(ui, width));
     if (s === "terms") out.push(terminalSection(ui, width));
     if (s === "procs") out.push(processSection(ui, width));
   }
@@ -984,7 +1096,362 @@ export function menu(ui) {
     .child(title("Readings"))
     .children(readings)
     .child(div().h(1).mx(4).my(5).bg(t.border))
+    .when(Boolean(ui.canControlFans), (el) => el.child(item("menu-fans", "fan", "Fan control…", false, true, "Adjust fan speeds and presets", () => ui.act.fans())))
     .child(item("menu-dashboard", "expand", "Open dashboard", false, true, null, () => ui.act.dashboard(), ui.dashKey));
+}
+
+// ---------------------------------------------------------------------------
+// The fan control popup: presets, linked or per-fan RPM sliders, and one-time helper setup.
+
+function fanSlider(ui, state, id, accent) {
+  const { t } = ui;
+  return Slider.new(state).w_full().child(
+    SliderTrack.new(state)
+      .flex()
+      .items_center()
+      .h(18)
+      .w_full()
+      .cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(
+        SliderIndicator.new(state)
+          .relative()
+          .w_full()
+          .h(4)
+          .rounded(2)
+          .bg(alpha(t.foreground, 0.14))
+          .range_style((fill) => fill.rounded(2).bg(accent))
+          .child(SliderThumb.new(state).id(`${id}-thumb`).size(12).rounded(6).bg(t.foreground).ml(-6).mt(-4).shadow_sm()),
+      ),
+  );
+}
+
+export function fansPopup(ui) {
+  const { t, r, mono } = ui;
+  const fans = ui.fans ?? [];
+  const state = ui.fanState ?? { linked: true, busy: null, error: null, safety: null, dragging: {} };
+  const manual = fans.some((f) => f.mode === "manual");
+  const currentPreset = activePreset(fans);
+  const accent = manual ? t.accent : tone(t, "fan", r?.fan?.level ?? "ok");
+
+  const header = h_flex()
+    .h(44)
+    .px(12)
+    .gap(8)
+    .flex_none()
+    .items_center()
+    .border_b(1)
+    .border_color(t.border)
+    .child(svg(ICON("fan")).size(14).flex_none().text_color(manual ? t.accent : t.muted))
+    .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Fans"))
+    .child(
+      div()
+        .px(6)
+        .py(2)
+        .rounded(5)
+        .text_size(10.5)
+        .font_medium()
+        .bg(manual ? alpha(t.accent, 0.16) : alpha(t.foreground, 0.06))
+        .text_color(manual ? t.accent : t.muted)
+        .child(manual ? "Manual" : "Auto"),
+    )
+    .child(div().flex_1())
+    .when(r?.temp?.headline != null, (el) =>
+      el.child(
+        h_flex()
+          .gap(4)
+          .items_center()
+          .text_size(11.5)
+          .child(div().text_color(t.dim).child("CPU"))
+          .child(div().font_family(mono).text_color(textTone(t, r.temp.level)).child(degrees(r.temp.headline))),
+      ),
+    )
+    .when(Boolean(ui.overlay), (el) => el.child(iconButton(ui, "fans-close", "x", "Close  esc", () => ui.act.close())));
+
+  const body = [];
+
+  if (!ui.fanSupported) {
+    body.push(div().text_size(12).text_color(t.muted).child("Native fan control is available on macOS."));
+  } else if (!fans.length) {
+    body.push(div().text_size(12).text_color(t.muted).child(r ? "No controllable fans were detected on this Mac." : "Reading the machine…"));
+  } else if (!ui.fanInstalled) {
+    // Live read-only speeds + one-click helper setup.
+    const list = v_flex()
+      .gap(8)
+      .children(
+        fans.map((f, i) =>
+          v_flex()
+            .gap(4)
+            .child(
+              h_flex()
+                .items_center()
+                .justify_between()
+                .text_size(11.5)
+                .child(div().text_color(t.muted).child(`Fan ${i + 1}`))
+                .child(div().font_family(mono).text_color(textTone(t, f.level)).child(exactRpm(f.rpm))),
+            )
+            .child(bar(f.fraction, { width: 300, height: 5, color: tone(t, "fan", f.level), track: track(t) })),
+        ),
+      );
+    const explain = div()
+      .p(10)
+      .rounded(8)
+      .bg(alpha(t.foreground, 0.04))
+      .border(1)
+      .border_color(t.border)
+      .text_size(11.5)
+      .text_color(t.muted)
+      .child("Writing AppleSMC fan speeds needs a small one-time root helper. It stays idle at 0% CPU in Auto and returns fans to Auto at 98°C or quit.");
+    const busy = Boolean(state.busy);
+    const installBtn = h_flex()
+      .id("fans-install")
+      .h(32)
+      .w_full()
+      .items_center()
+      .justify_center()
+      .gap(7)
+      .rounded(7)
+      .bg(t.solid ?? t.accent)
+      .text_color(t.solid_foreground ?? t.background)
+      .text_size(12)
+      .font_medium()
+      .when(busy, (el) => el.opacity(0.65))
+      .when(!busy, (el) => el.cursor_pointer().on_click((_e, cx) => ui.act.fanInstall(cx)))
+      .child(svg(ICON("fan")).size(13))
+      .child(state.busy || "Enable fan control");
+    body.push(list, explain, installBtn);
+    if (state.error) {
+      body.push(div().id("fans-error").text_size(11).text_color(t.ansi1 ?? t.blocked).child(state.error));
+    }
+  } else {
+    // Installed: presets, link switch, live RPM sliders.
+    const busy = Boolean(state.busy);
+    const presets = h_flex()
+      .gap(4)
+      .children(
+        FAN_PRESETS.map((p) => {
+          const active = currentPreset === p.id;
+          return h_flex()
+            .id(`fan-preset-${p.id}`)
+            .flex_1()
+            .h(28)
+            .items_center()
+            .justify_center()
+            .rounded(6)
+            .text_size(11.5)
+            .font_medium()
+            .when(active, (el) => el.bg(t.solid ?? t.accent).text_color(t.solid_foreground ?? t.background))
+            .when(!active, (el) =>
+              el
+                .bg(alpha(t.foreground, 0.05))
+                .text_color(t.muted)
+                .when(!busy, (b) => b.hover((s) => s.bg(t.hover).text_color(t.foreground))),
+            )
+            .when(busy, (el) => el.opacity(0.65))
+            .when(!busy, (el) => el.cursor_pointer().on_click((_e, cx) => ui.act.fanPreset(p.id, cx)))
+            .child(p.label);
+        }),
+      );
+    body.push(presets);
+
+    if (state.busy) {
+      body.push(
+        h_flex()
+          .id("fans-busy")
+          .gap(7)
+          .items_center()
+          .text_size(11)
+          .text_color(t.muted)
+          .child(div().size(6).rounded(3).flex_none().bg(t.accent).loop("opacity", { from: 0.25, to: 1, period: 900 }))
+          .child(state.busy),
+      );
+    }
+    if (state.safety) {
+      body.push(
+        div()
+          .id("fans-safety")
+          .px(9)
+          .py(6)
+          .rounded(6)
+          .bg(alpha(t.ansi3 ?? t.working, 0.14))
+          .text_size(11)
+          .text_color(t.ansi3 ?? t.working)
+          .child(state.safety),
+      );
+    }
+    if (state.error) {
+      body.push(
+        div()
+          .id("fans-error")
+          .px(9)
+          .py(6)
+          .rounded(6)
+          .bg(alpha(t.ansi1 ?? t.blocked, 0.14))
+          .text_size(11)
+          .text_color(t.ansi1 ?? t.blocked)
+          .child(state.error),
+      );
+    }
+
+    if (fans.length > 1) {
+      const linked = state.linked;
+      body.push(
+        h_flex()
+          .items_center()
+          .justify_between()
+          .child(div().text_size(11.5).text_color(t.muted).child("Link all fans"))
+          .child(
+            h_flex()
+              .id("fan-link-toggle")
+              .w(30)
+              .h(17)
+              .px(2)
+              .items_center()
+              .rounded(9)
+              .bg(linked ? t.accent : alpha(t.foreground, 0.16))
+              .cursor_pointer()
+              .on_click((_e, cx) => ui.act.fanLink(cx))
+              .when(linked, (el) => el.child(div().flex_1()))
+              .child(div().size(13).rounded(7).bg(t.foreground)),
+          ),
+      );
+    }
+
+    if (state.linked || fans.length === 1) {
+      const range = ui.fanRange ?? { min: fans[0].min ?? 0, max: fans[0].max ?? 6000 };
+      const draggingRpm = state.dragging.all;
+      const avgRpm = fans.reduce((a, f) => a + f.rpm, 0) / fans.length;
+      const targetRpm = draggingRpm ?? (manual ? fans[0].target : null);
+      const sliderBlock = v_flex()
+        .gap(4)
+        .child(
+          h_flex()
+            .items_center()
+            .justify_between()
+            .text_size(11.5)
+            .child(div().text_color(t.foreground).font_medium().child(fans.length > 1 ? "All fans" : "Fan 1"))
+            .child(
+              h_flex()
+                .gap(6)
+                .items_center()
+                .font_family(mono)
+                .child(div().text_color(t.foreground).child(exactRpm(avgRpm)))
+                .when(targetRpm != null, (el) => el.child(div().text_color(t.accent).child(`→ ${Math.round(targetRpm)}`))),
+            ),
+        )
+        .when(Boolean(ui.linkedSlider), (el) => el.child(fanSlider(ui, ui.linkedSlider, "fan-slider-all", accent)))
+        .child(
+          h_flex()
+            .items_center()
+            .justify_between()
+            .font_family(mono)
+            .text_size(10)
+            .text_color(t.dim)
+            .child(rpm(range.min).replace(" rpm", ""))
+            .child(pct(range.max > 0 ? avgRpm / range.max : 0))
+            .child(rpm(range.max).replace(" rpm", "")),
+        );
+      body.push(sliderBlock);
+
+      if (fans.length > 1) {
+        body.push(
+          h_flex()
+            .gap(6)
+            .children(
+              fans.map((f, i) =>
+                h_flex()
+                  .flex_1()
+                  .h(26)
+                  .px(8)
+                  .items_center()
+                  .justify_between()
+                  .rounded(6)
+                  .bg(alpha(t.foreground, 0.04))
+                  .text_size(11)
+                  .child(div().text_color(t.muted).child(`Fan ${i + 1}`))
+                  .child(div().font_family(mono).text_color(textTone(t, f.level)).child(exactRpm(f.rpm))),
+              ),
+            ),
+        );
+      }
+    } else {
+      fans.forEach((f, i) => {
+        const drag = state.dragging[f.id];
+        const targetRpm = drag ?? (f.mode === "manual" ? f.target : null);
+        const s = ui.fanSliders?.[i];
+        body.push(
+          v_flex()
+            .gap(3)
+            .child(
+              h_flex()
+                .items_center()
+                .justify_between()
+                .text_size(11.5)
+                .child(div().text_color(t.foreground).font_medium().child(`Fan ${i + 1}`))
+                .child(
+                  h_flex()
+                    .gap(6)
+                    .items_center()
+                    .font_family(mono)
+                    .child(div().text_color(t.foreground).child(exactRpm(f.rpm)))
+                    .when(targetRpm != null, (el) => el.child(div().text_color(t.accent).child(`→ ${Math.round(targetRpm)}`))),
+                ),
+            )
+            .when(Boolean(s), (el) => el.child(fanSlider(ui, s, `fan-slider-${f.id}`, accent)))
+            .child(
+              h_flex()
+                .items_center()
+                .justify_between()
+                .font_family(mono)
+                .text_size(10)
+                .text_color(t.dim)
+                .child(rpm(f.min ?? 0).replace(" rpm", ""))
+                .child(pct(f.fraction))
+                .child(rpm(f.max ?? 0).replace(" rpm", "")),
+            ),
+        );
+      });
+    }
+  }
+
+  const footer = h_flex()
+    .h(32)
+    .px(12)
+    .flex_none()
+    .items_center()
+    .justify_between()
+    .border_t(1)
+    .border_color(t.border)
+    .text_size(10.5)
+    .text_color(t.dim)
+    .child(div().child("Auto-resets at 98°C or quit"))
+    .when(Boolean(ui.fanInstalled), (el) =>
+      el.child(
+        div()
+          .id("fans-uninstall")
+          .px(6)
+          .py(2)
+          .rounded(4)
+          .text_color(t.muted)
+          .cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Return fans to Auto and remove the privileged helper")
+          .on_click((_e, cx) => ui.act.fanUninstall(cx))
+          .child("Uninstall"),
+      ),
+    );
+
+  return v_flex()
+    .id("root")
+    .when(!ui.width, (el) => el.size_full())
+    .when(Boolean(ui.width), (el) => el.w(ui.width))
+    .min_h(0)
+    .bg(t.popover)
+    .track_focus(ui.handle)
+    .on_key_down((e, cx) => ui.act.key(e, cx))
+    .child(header)
+    .child(v_flex().id("fans-body").flex_1().min_h(0).p(12).gap(12).overflow_y_scrollbar().children(body))
+    .child(footer);
 }
 
 export { busiest };

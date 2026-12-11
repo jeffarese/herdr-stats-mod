@@ -27,8 +27,8 @@ This is an unofficial mod. It is not affiliated with Herdr.
   70% and falling are different machines.
 - **Per terminal, per agent.** Every terminal ranked by CPU, with its space and tab, its memory
   and its process count. ↑↓ and ⏎ jump to it.
-- **Temperatures without sudo.** CPU, GPU, SoC, SSD and battery from Apple's SMC and HID
-  sensors, and the fans. On laptops, Sensors also shows the battery charge percentage
+- **Temperatures without sudo — and optional fan control.** CPU, GPU, SoC, SSD and battery from Apple's SMC and HID
+  sensors, and the fans. Click any fan reading (or enable the standalone **Fans** reading under **Show in… → Readings**) to open the fan control popup with presets (Auto, Low, Med, High, Max) and linked or per-fan RPM sliders. Writing AppleSMC speeds on macOS uses a small opt-in root LaunchDaemon (`herdr-stats-fan`) installed on demand from the popup (or `./install.sh --fan-helper`); it stays idle at 0% CPU in Auto and automatically restores Auto if temperatures reach 98°C or on quit. On laptops, Sensors also shows the battery charge percentage
   and charging status. The separate **Battery** reading keeps the percentage visible
   when you fold the sidebar. A lightning bolt in the icon means the battery is charging. Toggle it under **Show in… → Readings**.
 - **Cheap enough to forget.** One small sampler serves every copy: about 0.3% of one core and
@@ -125,7 +125,7 @@ battery, with no elevation needed for either.
 
 - **Names, never command lines.** Only process names are read: an agent's argv can hold an API
   key.
-- **Runs programs:** its own `bin/herdr-stats-sampler`, `touch` (checking in, and asking for the
+- **Runs programs:** its own `bin/herdr-stats-sampler`, `bin/herdr-stats-fan` (when you open the fan popup on macOS; `osascript` only if you click **Enable fan control** or **Uninstall**), `touch` (checking in, and asking for the
   process list while the dashboard is open), and `df` on Linux. It never signals a process. The
   sampler runs `hc ls` and `hc get` to map terminals to their shells.
 - **Reads files outside its folder:** its snapshot, Herdr's `installed.json` (to know Herdr's own

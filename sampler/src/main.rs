@@ -15,11 +15,10 @@
 //! mod touches every 10 s, and `want-detail`, which the dashboard touches while
 //! it is open to ask for the per-process list.
 
-#[allow(dead_code)] // shared with herdr-stats, whose doctor uses the diagnostics
-mod metrics;
 mod snapshot;
 mod terminals;
 
+use herdr_stats_sampler::metrics;
 use metrics::{
     Cadence, CpuCollector, CpuSample, DiskCollector, DiskSample, FanCollector, FanSample, GpuCollector,
     MemCollector, NetCollector, ProcCollector, TempCollector, TempSample, TopCollector,
@@ -409,9 +408,33 @@ impl Sampler {
         root.insert(
             "fans".into(),
             Value::from(
-                self.fan_sample.fans.iter().map(|f| json!({ "rpm": f.rpm.round(), "fraction": r3(f.fraction as f64) })).collect::<Vec<_>>(),
+                self.fan_sample
+                    .fans
+                    .iter()
+                    .map(|f| {
+                        json!({
+                            "id": f.id,
+                            "rpm": f.rpm.round(),
+                            "min": f.min.round(),
+                            "max": f.max.round(),
+                            "target": f.target.map(|v| v.round()),
+                            "fraction": r3(f.fraction as f64),
+                            "mode": f.mode.as_str(),
+                        })
+                    })
+                    .collect::<Vec<_>>(),
             ),
         );
+        #[cfg(target_os = "macos")]
+        {
+            let socket = Path::new("/var/run/herdr-stats-fan.sock").exists();
+            let installed = Path::new("/Library/LaunchDaemons/dev.herdr.stats.fan.plist").exists()
+                && Path::new("/Library/PrivilegedHelperTools/herdr-stats-fan").exists();
+            root.insert(
+                "fan_control".into(),
+                json!({ "installed": installed, "socket": socket }),
+            );
+        }
         root.insert("hist".into(), self.hist.to_json());
         put(&mut root, "terms", self.terms.clone());
         put(&mut root, "top", self.top_rows.clone());

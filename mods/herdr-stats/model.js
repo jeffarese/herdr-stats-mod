@@ -14,6 +14,7 @@ export const METRICS = [
   { id: "net", label: "Network", about: "Download and upload" },
   { id: "disk", label: "Disk", about: "Used and free on the startup disk" },
   { id: "temp", label: "Sensors", about: "Battery charge, temperatures and fans" },
+  { id: "fan", label: "Fans", about: "Fan speeds and manual control" },
   { id: "top", label: "Busiest terminal", about: "Which agent or shell uses the most" },
 ];
 export const DEFAULT_METRICS = ["cpu", "mem", "battery", "mouse", "keyboard", "headphones", "gpu", "net", "temp", "top"];
@@ -73,6 +74,67 @@ function parsePeripherals(list) {
   return out;
 }
 
+export const FAN_PRESETS = [
+  { id: "auto", label: "Auto" },
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Med" },
+  { id: "high", label: "High" },
+  { id: "max", label: "Max" },
+];
+
+/** Target RPM for a preset within a fan's hardware [min, max] span. */
+export function presetRpm(min, max, preset) {
+  const lo = Number.isFinite(min) ? min : 0;
+  const hi = Number.isFinite(max) && max > lo ? max : lo;
+  const span = hi - lo;
+  switch (preset) {
+    case "low":
+      return Math.round(lo);
+    case "medium":
+      return Math.round(lo + span * 0.45);
+    case "high":
+      return Math.round(lo + span * 0.75);
+    case "max":
+      return Math.round(hi);
+    default:
+      return null;
+  }
+}
+
+/** Maps a 0..1000 slider position to a rounded RPM inside [min, max]. */
+export function sliderToRpm(value, min, max) {
+  const lo = Number.isFinite(min) ? min : 0;
+  const hi = Number.isFinite(max) && max > lo ? max : lo;
+  const frac = Math.min(1, Math.max(0, Number(value) / 1000));
+  const raw = lo + frac * (hi - lo);
+  const step = hi - lo >= 1000 ? 50 : 10;
+  return Math.min(hi, Math.max(lo, Math.round(raw / step) * step));
+}
+
+/** Maps an RPM inside [min, max] to a 0..1000 slider position. */
+export function rpmToSlider(rpm, min, max) {
+  const lo = Number.isFinite(min) ? min : 0;
+  const hi = Number.isFinite(max) && max > lo ? max : lo;
+  if (hi <= lo || !Number.isFinite(rpm)) return 0;
+  return Math.round(Math.min(1, Math.max(0, (rpm - lo) / (hi - lo))) * 1000);
+}
+
+/** Which preset currently matches every fan, "auto" when none are manual, or null for custom. */
+export function activePreset(fans) {
+  if (!Array.isArray(fans) || !fans.length) return "auto";
+  if (!fans.some((f) => f.mode === "manual")) return "auto";
+  for (const id of ["low", "medium", "high", "max"]) {
+    const matches = fans.every((f) => {
+      if (!Number.isFinite(f.min) || !Number.isFinite(f.max) || f.max <= f.min) return false;
+      const want = presetRpm(f.min, f.max, id);
+      const cur = Number.isFinite(f.target) ? f.target : f.rpm;
+      return Math.abs(cur - want) <= 75;
+    });
+    if (matches) return id;
+  }
+  return null;
+}
+
 /** Everything a view draws, in one shape, whatever the machine could measure. */
 export function readings(snap) {
   if (!snap) return null;
@@ -98,7 +160,24 @@ export function readings(snap) {
   const disk = d && d.total > 0 ? { total: d.total, used: d.total - d.available, available: d.available, fraction: 1 - d.available / d.total } : null;
   if (disk) disk.level = level("disk", disk.fraction);
   const t = snap.temp ?? {};
-  const fans = Array.isArray(snap.fans) ? snap.fans : [];
+  const fans = (Array.isArray(snap.fans) ? snap.fans : []).map((f, i) => {
+    const rpm = num(f?.rpm) ?? 0;
+    const min = num(f?.min);
+    const max = num(f?.max);
+    const target = num(f?.target);
+    const fraction = num(f?.fraction) ?? (max && max > 0 ? Math.min(1, Math.max(0, rpm / max)) : 0);
+    const mode = typeof f?.mode === "string" ? f.mode : "auto";
+    return {
+      id: Number.isInteger(f?.id) ? f.id : i,
+      rpm,
+      min,
+      max,
+      target,
+      fraction,
+      mode,
+      level: level("fan", fraction),
+    };
+  });
   const fastest = fans.reduce((a, f) => (!a || f.rpm > a.rpm ? f : a), null);
   const hottest = [t.cpu, t.gpu, t.soc].filter(Number.isFinite);
   const headline = hottest.length ? Math.max(...hottest) : null;
@@ -138,7 +217,19 @@ export function readings(snap) {
     mouse: peripherals.filter((p) => p.kind === "mouse"),
     keyboard: peripherals.filter((p) => p.kind === "keyboard"),
     headphones: peripherals.filter((p) => p.kind === "headphones"),
-    fan: fastest ? { rpm: fastest.rpm, fraction: fastest.fraction ?? 0, count: fans.length, level: level("fan", fastest.fraction) } : null,
+    fan: fastest
+      ? {
+          rpm: fastest.rpm,
+          fraction: fastest.fraction ?? 0,
+          count: fans.length,
+          manual: fans.some((f) => f.mode === "manual"),
+          fans,
+          level: level("fan", fastest.fraction),
+        }
+      : null,
+    fanControl: snap.fan_control
+      ? { installed: Boolean(snap.fan_control.installed), socket: Boolean(snap.fan_control.socket) }
+      : null,
     terms: Array.isArray(snap.terms) ? snap.terms : null,
     top: Array.isArray(snap.top) ? snap.top : null,
   };

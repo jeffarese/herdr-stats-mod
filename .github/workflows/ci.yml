@@ -24,11 +24,14 @@ jobs:
       - run: cargo test --release --manifest-path sampler/Cargo.toml
       - run: cargo build --release --manifest-path sampler/Cargo.toml && sampler/target/release/herdr-stats-sampler --once > /dev/null
       # The committed binary is the one users get: it must be this source's version.
-      - name: Committed binary matches the source version
+      - name: Committed binaries match the source version
         run: |
-          want="herdr-stats-sampler $(sed -n 's/^version = "\(.*\)"/\1/p' sampler/Cargo.toml | head -1)"
-          have=$(mods/herdr-stats/bin/herdr-stats-sampler --version)
-          [ "$have" = "$want" ] || { echo "bin is '$have', source is '$want': run scripts/build-sampler.sh"; exit 1; }
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' sampler/Cargo.toml | head -1)
+          for name in herdr-stats-sampler herdr-stats-fan; do
+            want="$name $ver"
+            have=$(mods/herdr-stats/bin/"$name" --version)
+            [ "$have" = "$want" ] || { echo "bin is '$have', source is '$want': run scripts/build-sampler.sh"; exit 1; }
+          done
       - run: cc -O2 -Wall -Werror -o /tmp/standin docs/demo/standin.c
   sampler-linux:
     runs-on: ubuntu-latest

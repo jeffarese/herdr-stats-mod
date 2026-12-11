@@ -7,9 +7,17 @@ description = "The sampler behind the herdr-stats mod: one small JSON snapshot o
 license = "MIT"
 repository = "https://github.com/jeffarese/herdr-stats-mod"
 
+[lib]
+name = "herdr_stats_sampler"
+path = "src/lib.rs"
+
 [[bin]]
 name = "herdr-stats-sampler"
 path = "src/main.rs"
+
+[[bin]]
+name = "herdr-stats-fan"
+path = "src/bin/herdr_stats_fan.rs"
 
 [dependencies]
 libc = "0.2"
