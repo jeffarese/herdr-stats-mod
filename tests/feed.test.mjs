@@ -116,7 +116,11 @@ test("a sampler that fails is reported, and retried no faster than every 5 s", a
   h.feed.ensure(h.spawn);
   await Promise.all(h.spawned);
   assert.equal(h.feed.error, "herdr-stats-sampler: cannot lock");
-  assert.equal(h.feed.ensure(h.spawn), true, "a finished exec frees the next start");
+  assert.equal(h.feed.ensure(h.spawn), false);
+  h.clock += 4999;
+  assert.equal(h.feed.ensure(h.spawn), false);
+  h.clock += 1;
+  assert.equal(h.feed.ensure(h.spawn), true);
 });
 
 test("a sampler that can't start at all (missing binary) is reported", async () => {
@@ -233,4 +237,16 @@ test("copies also share missing snapshots during startup", async () => {
   h.clock += 750;
   await h.feed.read();
   assert.equal(h.reads, 2);
+});
+
+test("a late sampler exit cannot mark its replacement stopped", async () => {
+  const h = harness();
+  h.feed.ensure(h.spawn);
+  h.clock += 5000;
+  h.feed.ensure(h.spawn);
+  h.pending[0]({ code: 1, stderr: "late failure" });
+  await h.spawned[0];
+  assert.equal(h.feed.running, true);
+  assert.equal(h.feed.error, null);
+  assert.equal(h.feed.ensure(h.spawn), false);
 });

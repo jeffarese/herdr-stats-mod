@@ -29,7 +29,7 @@ export function createFeed(deps) {
     readAt: -Infinity,
     reading: null,
     generation: 0,
-    launchedAt: 0,
+    launchedAt: -Infinity,
     launches: 0,
     running: false,
     error: null,
@@ -139,7 +139,7 @@ export function createFeed(deps) {
     if (!stale()) return false;
     if (deps.now() - state.launchedAt < RELAUNCH_AFTER) return false;
     state.launchedAt = deps.now();
-    state.launches += 1;
+    const launch = ++state.launches;
     state.running = true;
     spawn(async () => {
       try {
@@ -148,14 +148,17 @@ export function createFeed(deps) {
         const r = await deps.exec(deps.bin, args, {
           timeout: SAMPLER_LIFETIME + 45_000,
         });
+        if (state.launches !== launch) return;
         state.error = r.code === 0 ? null : (r.stderr || `exit ${r.code}`).trim();
       } catch (e) {
-        state.error = String(e?.message ?? e);
+        if (state.launches === launch) state.error = String(e?.message ?? e);
       } finally {
-        state.running = false;
-        // Allow the next start right away: a sampler that retired on schedule
-        // should be followed by the next without a gap in the charts.
-        state.launchedAt = 0;
+        if (state.launches === launch) {
+          state.running = false;
+          // Retire cleanly without a gap. A missing or broken sampler should
+          // not spawn a failing process on every one-second tick.
+          state.launchedAt = state.error ? deps.now() : -Infinity;
+        }
       }
     });
     return true;
