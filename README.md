@@ -7,7 +7,7 @@ disk and temperatures, drawn natively beside your terminals, and **which agent i
 
 ![The Herdr window with the stats as the middle panel of the right sidebar, titled System · sams-macbook: the CPU with its history chart across the panel and a row of cells for the performance and efficiency cores, memory as a split bar of app, wired, compressed and free with its history below, the sensors from the CPU, SoC and SSD to the battery and the fastest fan, and the terminals by CPU, with Claude Code in shop › 1 first. The status bar ends with a line of the CPU chart and figure, memory and temperature. Around them: the Sessions sidebar on the left with the spaces of two machines, Local and studio; Claude Code speeding up the checkout page in the middle, under a header with its model, context and limits; the pull requests above the stats; and what's running below them, mostly under two notifications in the bottom right corner. Everything but the stats panel and the status bar is dimmed. The sessions are made up; the readings are the Mac's own.](preview.png)
 
-*Around it: the [Sessions sidebar](https://github.com/jeffarese/herdr-agents-sidebar) on the left, a pane header with the model and limits, [pull requests](https://github.com/jeffarese/herdr-prs) above the stats on the right with what's running below, and two notifications in the corner. Every session in it is made up.*
+*Around it: the sessions sidebar on the left, a pane header with the model and limits, [pull requests](https://github.com/jeffarese/herdr-prs) above the stats on the right with what's running below, and two notifications in the corner. Every session in it is made up.*
 
 Agents compile, test and index all day. When the fans spin up, the question isn't "how busy is
 the machine" but "**which of my terminals is it?**" herdr-stats answers that from Herdr itself:
@@ -178,7 +178,6 @@ for the herdr terminal multiplexer.
 
 The pictures above are one Herdr window with these mods running together:
 
-- [Sessions sidebar](https://github.com/jeffarese/herdr-agents-sidebar): every agent and shell on all your machines in one sidebar, with sub-agents and background work.
 - [Pull requests](https://github.com/jeffarese/herdr-prs): your pull requests and the state of their checks, in a sidebar.
 - [Quick switcher](https://github.com/jeffarese/herdr-bar-mod): ⌘K to any agent, tab, pane or space on every machine.
 - [Mod hub](https://github.com/jeffarese/herdr-mod-hub): browse the gallery, read a mod's code before installing it, and manage your mods.
