@@ -17,6 +17,7 @@ const SNAP_PATH = "/home/me/Library/Caches/herdr-stats/snapshot.json";
 function reset(props = {}) {
   Object.assign(world, {
     props,
+    checking: false,
     placement: null,
     layout: structuredClone(MAIN),
     layoutName: "mine",
@@ -248,13 +249,15 @@ test("in the background a sidebar redraws at most every 5 s; the dashboard keeps
   const before = c.notified;
   world.window = { platform: "macos", active: false };
   view.seen = "something-else";
-  view.drawnAt = Date.now();
+  view.readAt = Date.now();
   world.files[SNAP_PATH] = SNAP_TEXT.replace(/"t": \d+/, `"t": ${Date.now() + 1}`);
-  view.feed.read = async () => JSON.parse(world.files[SNAP_PATH]);
+  let reads = 0;
+  view.feed = { read: async () => { reads++; return JSON.parse(world.files[SNAP_PATH]); }, checkIn() {}, ensure() {}, stale: () => false };
   view.tick(c);
   await c.settle();
-  assert.equal(c.notified, before, "skipped: drawn less than 5 s ago");
-  view.drawnAt = Date.now() - 6000;
+  assert.equal(c.notified, before, "skipped: read less than 5 s ago");
+  assert.equal(reads, 0);
+  view.readAt = Date.now() - 6000;
   view.tick(c);
   await c.settle();
   assert.equal(c.notified, before + 1);
@@ -302,12 +305,15 @@ test("in a narrow column the terminal table keeps only CPU, so names have room",
 test("a short folded System panel keeps its expand button and accepts the width saved by a sibling", async () => {
   const { draw, c } = await mount({ spot: "right" }, { width: 52, height: 48 });
   world.layout.children.push({ id: "sidebar-right", type: "column", size: { px: 52 }, children: [
+    { id: "prs", hidden: true, content: { mod: "github-prs" } },
     { id: "stats-right", content: { mod: "herdr-stats", props: { spot: "right" } } },
+    { id: "running-right", content: { mod: "running", props: { spot: "right" } } },
   ] });
-  world.shared["sidebar.width.sidebar-right"] = 326;
-  assert.ok(byId(draw(), "rail-cpu"));
+  world.shared["sidebar.width.sidebar-right"] = 425;
+  byId(draw(), "rail-cpu").handlers.on_click(null, c);
+  assert.deepEqual(world.runs, [["mod.open", { name: "herdr-stats" }]]);
   byId(draw(), "expand").handlers.on_click(null, c);
-  assert.deepEqual(world.runs.at(-1), ["layout.resize", { id: "sidebar-right", px: 326 }]);
+  assert.deepEqual(world.runs.at(-1), ["layout.resize", { id: "sidebar-right", px: 425 }]);
 });
 
 test("battery charge stays visible in a narrow sensor row and in a battery-only dashboard", () => {
@@ -390,4 +396,83 @@ test("the folded sidebar and panel show mouse, keyboard, and headphones battery 
   assert.ok(byId(draw(), "rail-mouse"));
   assert.ok(!byId(draw(), "rail-keyboard"));
   assert.ok(byId(draw(), "rail-headphones"));
+});
+
+test("check mode does not start a helper, sampler or heartbeat", async () => {
+  for (const props of [{spot:"right"}, {view:"fans"}, {overlay:"dashboard"}]) {
+    reset(props);
+    world.checking = true;
+    const c = cx();
+    const view = new Stats();
+    view.init(props, c);
+    await c.settle();
+    assert.equal(world.execs.length, 0);
+    assert.equal(c.timers.length, 0);
+    assert.ok(view.render(c));
+  }
+});
+
+test("hidden ancestors pause the sampler lease and background throttling runs before reading", async () => {
+  const { c, view } = await mount({ spot: "right" });
+  const col = { id: "sidebar-right", hidden: true, type: "column", children: [
+    { id: "stats-right", content: { mod: "herdr-stats", props: {spot:"right"} } },
+  ] };
+  world.layout = { type: "row", children: [col] };
+  const events = [];
+  view.feed = {
+    read: async () => { events.push("read"); return { t: Date.now() }; },
+    checkIn() { events.push("alive"); }, ensure() { events.push("ensure"); }, stale: () => false,
+  };
+  view.tick(c);
+  await c.settle();
+  assert.deepEqual(events, []);
+  col.hidden = false;
+  world.window.active = false;
+  view.tick(c);
+  await c.settle();
+  view.tick(c);
+  await c.settle();
+  assert.deepEqual(events, ["alive", "read", "ensure", "alive"]);
+  world.window.active = true;
+  view.tick(c);
+  await c.settle();
+  assert.equal(events.filter(x => x === "read").length, 2);
+});
+
+test("one minute of folded Stats reads 12 times in background and does no work in focus mode", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { view, c } = await mount({ spot: "right" }, { width: 52, height: 480 });
+  const column = { id: "sidebar-right", type: "column", children: [
+    { id: "stats-right", content: { mod: "herdr-stats", props: { spot: "right" } } },
+  ] };
+  world.layout = { type: "row", children: [column] };
+  world.window.active = false;
+  let reads = 0;
+  let checks = 0;
+  view.feed = {
+    read: async () => { reads++; return { t: now }; },
+    checkIn() { checks++; }, ensure() {}, stale: () => false,
+  };
+  const timer = c.timers[0];
+  const minute = async () => {
+    for (let elapsed = 0; elapsed < 60_000; elapsed += timer.ms) {
+      now += timer.ms;
+      timer.fn(c);
+      await c.settle();
+    }
+  };
+  await minute();
+  assert.equal(reads, 12);
+  column.hidden = true;
+  const before = checks;
+  await minute();
+  assert.equal(reads, 12);
+  assert.equal(checks, before);
+  column.hidden = false;
+  world.window.active = true;
+  now += timer.ms;
+  timer.fn(c);
+  await c.settle();
+  assert.equal(reads, 13);
 });

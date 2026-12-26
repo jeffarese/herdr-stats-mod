@@ -7,6 +7,7 @@ import { View } from "gpui-kit";
 import { SliderState } from "gpui-base";
 import {
   exec,
+  checking,
   readTextFile,
   appHome,
   home,
@@ -31,7 +32,7 @@ import {
 import { sharedFeed } from "./feed.js";
 import { createFanClient } from "./fans.js";
 import { readings, terminalRows, busiest, DEFAULT_METRICS, METRICS, sliderToRpm, rpmToSlider } from "./model.js";
-import { MOD, SPOTS, SIZES, spotsIn, available, toggleSpot, copyName, blockId, findNode } from "./placement.js";
+import { MOD, SPOTS, SIZES, spotsIn, available, toggleSpot, copyName, blockId, findNode, spotHidden } from "./placement.js";
 import { chord } from "./format.js";
 import * as views from "./views.js";
 
@@ -66,7 +67,8 @@ export default class Stats extends View {
     this.size = null;
     this.sel = 0;
     this.seen = null;
-    this.drawnAt = 0;
+    this.readAt = -Infinity;
+    this.spot = p.spot;
     this.shipped = new Set(SHIPPED);
     cx.spawn(async () => {
       const text = await readTextFile(`${appHome()}/installed.json`).catch(() => null);
@@ -84,6 +86,7 @@ export default class Stats extends View {
     if (this.view === "fans") {
       this.initFans(cx);
     }
+    if (checking()) return;
     if (this.view === "dashboard" || this.view === "fans") {
       cx.spawn(async (cx) => {
         await cx.sleep(30);
@@ -144,7 +147,7 @@ export default class Stats extends View {
       });
       return s;
     });
-    cx.spawn(async (cx) => {
+    if (!checking()) cx.spawn(async (cx) => {
       await this.refreshFanHelper(cx);
     });
   }
@@ -272,10 +275,21 @@ export default class Stats extends View {
   // background a sidebar redraws at most every 5 s: every redraw repaints the
   // whole window, and nobody is reading it.
   tick(cx) {
-    this.feed.ensure((body) => cx.spawn(body));
+    const win = window();
+    const detail = this.view === "dashboard" || this.view === "fans";
+    if (!detail && (win?.visible === false || spotHidden(layout(), this.spot))) {
+      this.readAt = -Infinity;
+      return;
+    }
     this.feed.checkIn();
+    const now = Date.now();
+    if (!detail && win?.active === false && now >= this.readAt && now - this.readAt < 5000) return;
+    this.readAt = now;
     cx.spawn(async (cx) => {
       const snap = await this.feed.read();
+      // A five-second gap makes a cached snapshot appear stale even while
+      // the sampler is healthy. Decide whether to launch after reading.
+      this.feed.ensure((body) => cx.spawn(body));
       if (this.view === "dashboard") this.feed.wantDetail();
       if (this.view === "fans") {
         // Clear optimistic helper override once the 1s snapshot catches up.
@@ -284,11 +298,7 @@ export default class Stats extends View {
       }
       const key = snap ? `${snap.t}:${this.feed.stale()}` : `none:${this.feed.error ?? ""}:${this.feed.launches}`;
       if (key === this.seen) return;
-      const now = Date.now();
-      const away = window()?.active === false && this.view !== "dashboard" && this.view !== "fans";
-      if (snap && this.seen && away && now - this.drawnAt < 5000) return;
       this.seen = key;
-      this.drawnAt = now;
       cx.notify();
     });
   }
@@ -328,8 +338,12 @@ export default class Stats extends View {
     const height = this.size ? this.size.height / zoom : dh;
     const snap = this.feed?.snap ?? null;
     const r = readings(snap);
-    const world = { panes: panes(), agents: agents(), spaces: spaces(), terminals: terminals() };
-    const rows = r?.terms ? terminalRows(r.terms, world) : [];
+    const metrics = chosenMetrics();
+    const variant = this.variant(width, height);
+    const needsRows = variant === "dashboard" || (variant !== "fans" && (variant !== "drawer" || !placement()?.vertical) && metrics.includes("top"));
+    const rows = needsRows && r?.terms?.length
+      ? terminalRows(r.terms, { panes: panes(), agents: agents(), spaces: spaces(), terminals: terminals() })
+      : [];
     if (this.sel >= rows.length) this.sel = Math.max(0, rows.length - 1);
     const mac = window()?.platform === "macos";
     const binding = keys().find((k) => k.section === "global" && k.action === `mod.open:${MOD}`);
@@ -345,7 +359,8 @@ export default class Stats extends View {
       stale: this.feed ? this.feed.stale() : false,
       problem: this.problem(),
       source: this.feed?.source,
-      metrics: chosenMetrics(),
+      metrics,
+      variant,
       dashKey: binding ? chord(binding.keys, mac) : "",
       placement: placement(),
       placed: this.view === "dashboard" ? spotsIn(layout()).size > 0 : true,
@@ -517,7 +532,7 @@ export default class Stats extends View {
         fanSliders: this.fanSliders ?? [],
       });
     }
-    const variant = this.variant(ui.width, ui.height);
+    const variant = ui.variant;
     if (!this.view && !ui.placement && !["status", "tabs"].includes(ui.spot)) {
       const dock = currentSidebar(MOD);
       if (dock?.side === "right") ui.topBorder = false;

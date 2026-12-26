@@ -89,10 +89,12 @@ terminal; a sub-agent without a pane opens as a peek. `esc` closes it.
 
 A mod can't read the hardware, so it starts a small sampler, `bin/herdr-stats-sampler` (Rust,
 about 500 KB), through Herdr's `exec`. Once a second the sampler writes a snapshot of a few KB to
-`~/Library/Caches/herdr-stats/snapshot.json`, and every copy of the mod reads that file.
+`~/Library/Caches/herdr-stats/snapshot.json`. Visible copies share one read per tick.
+Background panels read every 5 s. Hidden panels pause. Dashboard and fan controls retain
+their one-second updates while open.
 
 - **One sampler.** It holds a lock, so a second start exits at once.
-- **No orphans.** Each copy checks in by touching a file every 10 s. The sampler exits 30 s
+- **No orphans.** Visible copies share a check-in file touched every 10 s. The sampler exits 30 s
   after the last check-in, when Herdr quits, and in any case after 9 minutes (Herdr caps an
   `exec` at 10); the next one picks the charts up from the last snapshot. Switching layouts
   doesn't interrupt it.

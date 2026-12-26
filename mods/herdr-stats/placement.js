@@ -269,3 +269,19 @@ export function copyName(name, taken) {
   for (let i = 2; have.has(candidate); i++) candidate = `${name}-stats-${i}`;
   return candidate;
 }
+
+/** An overlay or manually placed panel may not have a layout node. */
+export function spotHidden(root, spot) {
+  if (!spot || !root) return false;
+  let found = false;
+  function visible(node, hidden) {
+    const off = hidden || node.hidden === true;
+    if (ours(node) && (spotOf(node) ?? "left") === spot) {
+      found = true;
+      if (!off) return true;
+    }
+    const active = node.type === "stack" ? node.active ?? node.children?.find(c => !c.hidden)?.id : null;
+    return node.children?.some(c => visible(c, off || (active != null && c.id !== active)));
+  }
+  return !visible(root, false) && !root.floating?.some(n => visible(n, false)) && found;
+}

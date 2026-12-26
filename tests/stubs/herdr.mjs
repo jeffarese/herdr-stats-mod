@@ -64,3 +64,5 @@ export const exec = (...args) => {
   world.execs.push(args);
   return world.exec(...args);
 };
+
+export const checking = () => world.checking === true;
