@@ -119,7 +119,10 @@ battery, with no elevation needed for either.
   reading amber and red even when "used" looks fine.
 - **Disk** is how full the startup disk is: everything not available, as Finder and About This
   Mac count it. On macOS that includes the system volume, swap and snapshots that share the disk
-  with your files, so it reads higher than `df` on `/System/Volumes/Data`.
+  with your files, so it reads higher than `df` on `/System/Volumes/Data`. On a Mac, every other
+  disk you have mounted (an external drive) gets its own reading, named after its folder, and
+  the startup disk is then called Internal. Disk images, network volumes and read-only disks
+  don't count.
 - **Temperatures** turn amber at 85° and red at 97°. Apple Silicon has no separate memory
   sensor: memory sits in the chip package, so SoC is the closest reading.
 

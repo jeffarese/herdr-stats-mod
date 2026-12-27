@@ -20,7 +20,7 @@ mod terminals;
 
 use herdr_stats_sampler::metrics;
 use metrics::{
-    Cadence, CpuCollector, CpuSample, DiskCollector, DiskSample, FanCollector, FanSample, GpuCollector,
+    Cadence, CpuCollector, CpuSample, extra_volumes, DiskCollector, DiskSample, FanCollector, FanSample, GpuCollector,
     MemCollector, NetCollector, ProcCollector, TempCollector, TempSample, TopCollector,
 };
 use serde_json::{json, Map, Value};
@@ -212,6 +212,7 @@ struct Sampler {
     mem: MemCollector,
     disk: DiskCollector,
     disk_sample: Option<DiskSample>,
+    volumes: Vec<metrics::Volume>,
     temp: Option<TempCollector>,
     temp_sample: TempSample,
     fan: Option<FanCollector>,
@@ -248,6 +249,7 @@ impl Sampler {
             mem: MemCollector::new(),
             disk: DiskCollector::new(),
             disk_sample: None,
+            volumes: Vec::new(),
             battery: None,
             battery_due: Cadence::new(Duration::from_secs(30)),
             peripherals_rx,
@@ -310,6 +312,7 @@ impl Sampler {
         }
         if self.disk_due.due(now) {
             self.disk_sample = self.disk.sample().ok().or(self.disk_sample);
+            self.volumes = extra_volumes();
         }
         if let Some(rx) = &self.terminals {
             loop {
@@ -396,6 +399,12 @@ impl Sampler {
             );
         }
         put(&mut root, "disk", self.disk_sample.map(|d| json!({ "total": d.total, "used": d.used, "available": d.available })));
+        if !self.volumes.is_empty() {
+            let volumes = self.volumes.iter().map(|v| {
+                json!({ "name": v.name, "mount": v.mount, "total": v.sample.total, "used": v.sample.used, "available": v.sample.available })
+            });
+            root.insert("volumes".into(), Value::from(volumes.collect::<Vec<_>>()));
+        }
         put(&mut root, "gpu", gpu.map(|g| json!({ "busy": r3(g.busy as f64), "memory": g.memory })));
         root.insert("net".into(), json!({ "rx": net.rx.round(), "tx": net.tx.round() }));
         let t = &self.temp_sample;
@@ -480,6 +489,7 @@ fn bench() {
     }
     let mut disk = DiskCollector::new();
     time("disk", 50, || disk.sample());
+    time("volumes", 50, extra_volumes);
     time("uptime+load", 200, || (uptime_secs(), load_average()));
     let mut procs = ProcCollector::new();
     let me = std::process::id() as i32;

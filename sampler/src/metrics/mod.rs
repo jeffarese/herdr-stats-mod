@@ -21,7 +21,7 @@ pub mod top;
 use std::time::Instant;
 
 pub use cpu::{CpuCollector, CpuSample};
-pub use disk::{DiskCollector, DiskSample};
+pub use disk::{extra_volumes, DiskCollector, DiskSample, Volume};
 pub use fan::{FanCollector, FanSample};
 pub use gpu::GpuCollector;
 pub use net::NetCollector;

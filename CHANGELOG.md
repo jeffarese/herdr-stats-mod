@@ -10,6 +10,8 @@ dashboard's footer shows.
   through `hc`. It writes the same snapshot as the Rust sampler, run by `powershell.exe`.
 - Windows sensors: the CPU's temperature from MSI Afterburner's shared memory while it runs, the
   system SSD's from the disk itself, and the battery of Bluetooth keyboards, mice and headphones.
+- macOS: every other mounted disk, such as an external drive, has its own disk reading beside the
+  startup disk's, in every place and in the dashboard. Disk images and network volumes are left out.
 
 ## 0.1.2
 

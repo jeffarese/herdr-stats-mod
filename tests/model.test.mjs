@@ -54,6 +54,17 @@ test("readings name the hottest compute sensor and the fastest fan; missing sens
   assert.equal(bare.disk, null);
 });
 
+test("a second disk gets its own reading, and the startup disk becomes Internal", () => {
+  const disk = { total: 1000, used: 700, available: 300 };
+  const alone = model.readings({ ...snap(), disk }).disks;
+  assert.deepEqual(alone.map((d) => [d.id, d.label]), [["disk", "Disk"]]);
+  const volumes = [{ name: "workspace", mount: "/Users/sam/workspace", total: 2000, used: 1800, available: 200 }, { name: "", total: 5 }, null];
+  const both = model.readings({ ...snap(), disk, volumes }).disks;
+  assert.deepEqual(both.map((d) => [d.id, d.label, d.level]), [["disk", "Internal", "ok"], ["disk-2", "Workspace", "warn"]]);
+  assert.ok(Math.abs(both[1].fraction - 0.9) < 1e-9);
+  assert.deepEqual(model.readings({ ...snap(), disk: null }).disks, []);
+});
+
 test("disk use is whatever isn't available, as Finder counts it (the M2 Max: 75%, not 58%)", () => {
   // An old sampler sent the data volume's own blocks as `used`; the reading ignores that.
   const r = model.readings({ ...snap(), disk: { total: 494384795648, used: 286583906304, available: 123675836416 } });

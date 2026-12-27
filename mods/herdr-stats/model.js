@@ -12,7 +12,7 @@ export const METRICS = [
   { id: "headphones", label: "Headphones battery", about: "Connected headphones battery level" },
   { id: "gpu", label: "GPU", about: "How busy the GPU is" },
   { id: "net", label: "Network", about: "Download and upload" },
-  { id: "disk", label: "Disk", about: "Used and free on the startup disk" },
+  { id: "disk", label: "Disk", about: "Used and free on the startup disk and any other" },
   { id: "temp", label: "Sensors", about: "Battery charge, temperatures and fans" },
   { id: "fan", label: "Fans", about: "Fan speeds and manual control" },
   { id: "top", label: "Busiest terminal", about: "Which agent or shell uses the most" },
@@ -72,6 +72,22 @@ function parsePeripherals(list) {
     out.push({ kind: raw.kind, name, percent: raw.percent, state, charging, level: batterySeverity(raw.percent, charging) });
   }
   return out;
+}
+
+/**
+ * Every disk to show: the startup disk, then the others the sampler found (an external
+ * drive). Alone it is "Disk"; beside others it is "Internal" and they go by their folder.
+ */
+function parseDisks(startup, volumes) {
+  const others = (Array.isArray(volumes) ? volumes : [])
+    .filter((v) => v && v.total > 0 && Number.isFinite(v.available) && typeof v.name === "string" && v.name)
+    .map((v) => {
+      const fraction = 1 - v.available / v.total;
+      const label = v.name[0].toUpperCase() + v.name.slice(1);
+      return { label, mount: v.mount ?? null, total: v.total, used: v.total - v.available, available: v.available, fraction, level: level("disk", fraction) };
+    });
+  const first = startup ? [{ ...startup, label: others.length ? "Internal" : "Disk", mount: null }] : [];
+  return [...first, ...others].map((d, i) => ({ id: i === 0 ? "disk" : `disk-${i + 1}`, ...d }));
 }
 
 export const FAN_PRESETS = [
@@ -159,6 +175,7 @@ export function readings(snap) {
   // count, as in Finder (a sampler before 0.1.1 sent the data volume's own blocks as `used`).
   const disk = d && d.total > 0 ? { total: d.total, used: d.total - d.available, available: d.available, fraction: 1 - d.available / d.total } : null;
   if (disk) disk.level = level("disk", disk.fraction);
+  const disks = parseDisks(disk, snap.volumes);
   const t = snap.temp ?? {};
   const fans = (Array.isArray(snap.fans) ? snap.fans : []).map((f, i) => {
     const rpm = num(f?.rpm) ?? 0;
@@ -208,6 +225,7 @@ export function readings(snap) {
     mem: memory && { ...memory, hist: Array.isArray(hist.mem) ? hist.mem : [] },
     gpu: snap.gpu ? { value: snap.gpu.busy ?? 0, memory: num(snap.gpu.memory), hist: Array.isArray(hist.gpu) ? hist.gpu : [], level: level("gpu", snap.gpu.busy) } : null,
     disk,
+    disks,
     net: snap.net ? { rx: snap.net.rx ?? 0, tx: snap.net.tx ?? 0, rxHist: hist.rx ?? [], txHist: hist.tx ?? [] } : null,
     temp: headline === null && !sensors.length ? null : { headline, avg: num(t.cpu_avg), sensors, level: level("temp", headline) },
     battery: Number.isInteger(snap.battery?.percent) && snap.battery.percent >= 0 && snap.battery.percent <= 100

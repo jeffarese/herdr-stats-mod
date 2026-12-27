@@ -74,7 +74,7 @@ function panelRows(ui) {
       r[m].forEach((dev, i) => rows.push({ id: peripheralId(m, i), kind: "peripheral", dev, h: PANEL.row }));
     } else if (m === "gpu" && r.gpu) rows.push({ id: "gpu", h: PANEL.row });
     else if (m === "net" && r.net) rows.push({ id: "net", h: PANEL.row });
-    else if (m === "disk" && r.disk) rows.push({ id: "disk", h: PANEL.row });
+    else if (m === "disk") r.disks.forEach((disk) => rows.push({ id: disk.id, kind: "disk", disk, h: PANEL.row }));
     else if (m === "temp" && (r.battery || r.temp || r.fan)) rows.push({ id: "temp", h: PANEL.row });
     else if (m === "fan" && r.fan) rows.push({ id: "fan", h: PANEL.row });
     else if (m === "top" && ui.top) rows.push({ id: "top", h: PANEL.row });
@@ -169,7 +169,6 @@ export function panel(ui) {
         t.foreground,
         `↓ ${rate(r.net.rx)}  ↑ ${rate(r.net.tx)}`,
       ),
-    disk: () => line("disk", glyph("disk"), "Disk", bar(r.disk.fraction, { width: chartW, height: 5, color: tone(t, "disk", r.disk.level), track: track(t) }), pct(r.disk.fraction), textTone(t, r.disk.level), diskTip(r.disk)),
     fan: () =>
       line(
         "fan",
@@ -246,6 +245,10 @@ export function panel(ui) {
       const icon = svg(ICON(meta.icon)).size(PANEL.icon).flex_none().text_color(d.charging ? tone(t, "battery") : t.dim);
       return line(row.id, icon, meta.label, peripheralBar(t, d, chartW), `${d.percent}%`, textTone(t, d.level), peripheralTip(d));
     }
+    if (row.kind === "disk") {
+      const d = row.disk;
+      return line(d.id, glyph(diskIcon(d)), d.label, bar(d.fraction, { width: chartW, height: 5, color: tone(t, "disk", d.level), track: track(t) }), pct(d.fraction), textTone(t, d.level), diskTip(d));
+    }
     return draw[row.id]();
   };
   const content = r ? fitRows(panelRows(ui), ui.height).map(drawRow) : [waiting(ui)];
@@ -304,7 +307,9 @@ const memTip = (m) =>
     .filter(Boolean)
     .join(" · ");
 const gpuTip = (g) => [`GPU ${pct(g.value)}`, g.memory ? `${bytes(g.memory)} in use` : null].filter(Boolean).join(" · ");
-const diskTip = (d) => `${bytes(d.used)} used of ${bytes(d.total)} · ${bytes(d.available)} free`;
+// The startup disk is a drive; the others go by the folder they are mounted at.
+const diskIcon = (d) => (d.mount ? "folder" : "disk");
+const diskTip = (d) => `${d.label === "Disk" ? "" : `${d.label} · `}${bytes(d.used)} used of ${bytes(d.total)} · ${bytes(d.available)} free`;
 const fanTip = (f) => {
   const parts = (f.fans ?? []).map((x, i) => `Fan ${i + 1} ${rpm(x.rpm)}${x.mode === "manual" ? " (manual)" : ""}`);
   if (!parts.length) return f.count > 1 ? `Fastest fan ${rpm(f.rpm)}` : `Fan ${rpm(f.rpm)}`;
@@ -422,7 +427,7 @@ export function rail(ui) {
       }
       if (m === "gpu" && r.gpu) add("gpu", "gpu", pct(r.gpu.value).replace("%", ""), r.gpu.value, "gpu", r.gpu.level, gpuTip(r.gpu));
       if (m === "net" && r.net) add("net", "net", rate(r.net.rx, { compact: true }), null, "rx", "ok", `Network ↓ ${rate(r.net.rx)}  ↑ ${rate(r.net.tx)}`);
-      if (m === "disk" && r.disk) add("disk", "disk", pct(r.disk.fraction), r.disk.fraction, "disk", r.disk.level, `Disk · ${diskTip(r.disk)}`);
+      if (m === "disk") r.disks.forEach((d) => add(d.id, diskIcon(d), pct(d.fraction), d.fraction, "disk", d.level, `Disk · ${diskTip(d)}`));
       if (m === "top" && ui.top) add("top", "terminal", coreLoad(ui.top.cpu), null, "cpu", "ok", `Busiest terminal: ${ui.top.name} · ${coreLoad(ui.top.cpu)} CPU`);
       if (m === "temp") {
         const s = sensorHeadline(ui);
@@ -459,19 +464,20 @@ export function rail(ui) {
 // that don't fit the width are left out from the end of the person's order.
 
 const STRIP_WIDTH = { cpu: 84, mem: 58, battery: 62, mouse: 58, keyboard: 58, headphones: 58, gpu: 52, net: 112, disk: 50, temp: 46, fan: 54, top: 150 };
+const STRIP_DISK = 34; // each disk after the first adds its percent to the same chip
 
 export function stripItems(ui, width) {
   let room = width - 24;
   const out = [];
   for (const m of ui.metrics) {
-    const w = STRIP_WIDTH[m];
-    if (!w) continue;
+    if (!STRIP_WIDTH[m]) continue;
+    const w = STRIP_WIDTH[m] + (m === "disk" ? Math.max(0, ui.r.disks.length - 1) * STRIP_DISK : 0);
     if (m === "mem" && !ui.r.mem) continue;
     if (m === "battery" && !ui.r.battery) continue;
     if (PERIPHERAL_KINDS.includes(m) && !ui.r[m]?.length) continue;
     if (m === "gpu" && !ui.r.gpu) continue;
     if (m === "net" && !ui.r.net) continue;
-    if (m === "disk" && !ui.r.disk) continue;
+    if (m === "disk" && !ui.r.disks.length) continue;
     if (m === "temp" && !sensorHeadline(ui)) continue;
     if (m === "fan" && !ui.r.fan) continue;
     if (m === "top" && !ui.top) continue;
@@ -530,7 +536,7 @@ export function strip(ui) {
         ],
         `↓ ${rate(r.net.rx)}  ↑ ${rate(r.net.tx)}`,
       ),
-    disk: () => chip("disk", glyph("disk"), [val(pct(r.disk.fraction), r.disk.level)], diskTip(r.disk)),
+    disk: () => chip("disk", glyph("disk"), r.disks.map((d) => val(pct(d.fraction), d.level)), r.disks.map(diskTip).join("  ·  ")),
     temp: () => {
       const s = sensorHeadline(ui);
       return chip("temp", glyph(s.icon), [val(s.value, s.level)], sensorTip(r));
@@ -735,10 +741,9 @@ export function netSection(ui, width) {
   ]);
 }
 
-export function diskSection(ui, width) {
+export function diskSection(ui, width, d) {
   const { t } = ui;
-  const d = ui.r.disk;
-  return section(t, "Disk", `${bytes(d.used)} of ${bytes(d.total)}`, d.level, `${bytes(d.available)} free`, [
+  return section(t, d.label === "Disk" ? "Disk" : `Disk · ${d.label}`, `${bytes(d.used)} of ${bytes(d.total)}`, d.level, `${bytes(d.available)} free`, [
     bar(d.fraction, { width, height: 8, color: tone(t, "disk", d.level), track: track(t) }),
   ]);
 }
@@ -930,7 +935,7 @@ function sections(ui, width, which) {
     }
     if (s === "gpu" && r.gpu) out.push(gpuSection(ui, width));
     if (s === "net" && r.net) out.push(netSection(ui, width));
-    if (s === "disk" && r.disk) out.push(diskSection(ui, width));
+    if (s === "disk") r.disks.forEach((d) => out.push(diskSection(ui, width, d)));
     if (s === "temp" && (r.battery || r.temp || r.fan)) out.push(sensorSection(ui, width));
     if (s === "fan" && r.fan) out.push(fanSection(ui, width));
     if (s === "terms") out.push(terminalSection(ui, width));

@@ -225,6 +225,30 @@ test("panel height is the header and every line it would show", () => {
   assert.equal(h6, h1 + 5 * 25);
 });
 
+test("every place shows each disk", () => {
+  const snap = { ...JSON.parse(SNAP_TEXT), volumes: [{ name: "workspace", mount: "/Users/sam/workspace", total: 2e12, used: 1e11, available: 1.9e12 }] };
+  const one = readings(JSON.parse(SNAP_TEXT));
+  const two = readings(snap);
+  const height = (r) => views.panelHeight({ r, metrics: ["disk"], top: null });
+  assert.equal(height(two) - height(one), 25, "one more line in the panel");
+  const fits = (r, width) => views.stripItems({ r, metrics: ["disk"] }, width);
+  assert.deepEqual([fits(one, 80), fits(two, 80), fits(two, 110)], [["disk"], [], ["disk"]]);
+});
+
+test("the rail and the dashboard tell the disks apart", async () => {
+  const volumes = [{ name: "workspace", mount: "/Users/sam/workspace", total: 2e12, used: 1e11, available: 1.9e12 }];
+  const rail = await mount({ spot: "left" }, { width: 60, height: 500 });
+  world.shared["herdr-stats.metrics"] = ["disk"];
+  rail.view.feed.snap.volumes = volumes;
+  const tree = rail.draw();
+  assert.deepEqual(ids(tree).filter((id) => id.startsWith("rail-")), ["rail-disk", "rail-disk-2"]);
+  assert.equal(byId(tree, "rail-disk-2").kids[0].arg, "mods/herdr-stats/folder.svg");
+  assert.match(byId(tree, "rail-disk-2").tip, /Workspace · .* free/);
+  const ui = { t: new Proxy({}, { get: () => "#808080" }), mono: "m", r: readings({ ...JSON.parse(SNAP_TEXT), volumes }) };
+  assert.deepEqual(ui.r.disks.map((d) => /Disk · (Internal|Workspace)/.exec(text(views.diskSection(ui, 320, d)))[1]), ["Internal", "Workspace"]);
+  delete rail.view.feed.snap.volumes;
+});
+
 test("while the sampler starts, and when it can't, the panel says so", async () => {
   reset({ spot: "left" });
   world.files = {};

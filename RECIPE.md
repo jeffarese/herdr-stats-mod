@@ -81,7 +81,7 @@ so they don't jitter; labels in the UI font. Chart tracks are `foreground` at 9%
   `model.js` (snapshot → readings, terminal rows, `/proc` parsing), `placement.js` (layout tree
   edits), `feed.js` (the sampler's lifecycle), `format.js`; 19 Lucide-style icons.
 - `bin/herdr-stats-sampler` (Rust): `--dir <cache> --interval 1000 --lifetime 540000 --idle 30000`. Writes
-  `snapshot.json` atomically each second: cpu (total, busiest, P/E, per core), mem, disk, gpu
+  `snapshot.json` atomically each second: cpu (total, busiest, P/E, per core), mem, disk, volumes (other mounted disks, macOS), gpu
   (IOAccelerator `Device Utilization %`), net (`en*` byte counters), temp (SMC core diodes, HID
   sensors), fans (SMC), 180-sample histories, `terms` (per terminal: CPU in cores, RSS, process
   count, busiest process name, from `hc ls` and `hc get` pids every 10 s and a process-tree walk
