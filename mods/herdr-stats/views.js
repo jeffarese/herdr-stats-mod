@@ -206,7 +206,7 @@ export function panel(ui) {
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
         .on_click(() => ui.act.go(b))
-        .tooltip(`Busiest terminal: ${b.name}${b.where ? ` in ${b.where}` : ""} · ${coreLoad(b.cpu)} CPU · ${bytes(b.rss)} · ${b.procs} processes. Click to go to it.`)
+        .tooltip(terminalTip(b))
         .child(programIcon(b.program, PANEL.icon, t.muted))
         .child(
           h_flex()
@@ -302,6 +302,8 @@ const cpuTip = (r) => {
   if (r.load) parts.push(`load ${r.load.map((v) => v.toFixed(2)).join(" ")}`);
   return `${parts.join(" · ")} · ${r.cpu.cores.length} cores`;
 };
+const terminalTip = (b) =>
+  `Busiest terminal: ${b.name}${b.where ? ` in ${b.where}` : ""} · ${coreLoad(b.cpu)} CPU · ${bytes(b.rss)} · ${b.procs} processes. Click to go to it.`;
 const memTip = (m) =>
   [`${bytes(m.used)} of ${bytes(m.total)}`, `app ${bytes(m.app)}`, `wired ${bytes(m.wired)}`, `compressed ${bytes(m.compressed)}`, m.swap ? `swap ${bytes(m.swap)}` : null, m.pressure !== null ? `pressure ${pct(m.pressure)}` : null]
     .filter(Boolean)
@@ -396,7 +398,8 @@ export function rail(ui) {
     items.push(
       v_flex()
         .id(`rail-${id}`)
-        .items_center().flex_none()
+        .w_full().items_center().flex_none()
+        .py(2).rounded(6).hover((s) => s.bg(t.hover))
         .gap(3)
         .role("button").accessibility_label(`${tip}, ${actionLabel}`).tooltip(tip)
         .cursor_pointer()
@@ -408,7 +411,7 @@ export function rail(ui) {
   if (r) {
     for (const m of ui.metrics) {
       if (m === "cpu") add("cpu", "cpu", pct(r.cpu.value).replace("%", ""), r.cpu.value, "cpu", r.cpu.level, cpuTip(r));
-      if (m === "mem" && r.mem) add("mem", "memory", bytes(r.mem.used, { compact: true }), r.mem.fraction, "mem", r.mem.level, `Memory · ${memTip(r.mem)}`);
+      if (m === "mem" && r.mem) add("mem", "memory", bytes(r.mem.used, { compact: true }).replace(/G$/, ""), r.mem.fraction, "mem", r.mem.level, `Memory · ${memTip(r.mem)}`);
       if (m === "battery" && r.battery) {
         const icon = batteryIcon(r.battery);
         add("battery", icon, `${r.battery.percent}%`, r.battery.percent / 100, "battery", "ok", batteryTip(r.battery), {
@@ -428,7 +431,13 @@ export function rail(ui) {
       if (m === "gpu" && r.gpu) add("gpu", "gpu", pct(r.gpu.value).replace("%", ""), r.gpu.value, "gpu", r.gpu.level, gpuTip(r.gpu));
       if (m === "net" && r.net) add("net", "net", rate(r.net.rx, { compact: true }), null, "rx", "ok", `Network ↓ ${rate(r.net.rx)}  ↑ ${rate(r.net.tx)}`);
       if (m === "disk") r.disks.forEach((d) => add(d.id, diskIcon(d), pct(d.fraction), d.fraction, "disk", d.level, `Disk · ${diskTip(d)}`));
-      if (m === "top" && ui.top) add("top", "terminal", coreLoad(ui.top.cpu), null, "cpu", "ok", `Busiest terminal: ${ui.top.name} · ${coreLoad(ui.top.cpu)} CPU`);
+      if (m === "top" && ui.top) {
+        const top = ui.top;
+        add("top", "terminal", coreLoad(top.cpu), null, "cpu", top.cpu >= 2 ? "warn" : "ok", terminalTip(top), {
+          onClick: () => ui.act.go(top),
+          actionLabel: top.pane ? "focus terminal" : "peek at terminal",
+        });
+      }
       if (m === "temp") {
         const s = sensorHeadline(ui);
         if (s) add("temp", s.icon, s.value, null, "temp", s.level, sensorTip(r), {
@@ -456,7 +465,7 @@ export function rail(ui) {
     .when(!items.length, el => el.child(iconButton(ui, "rail-dashboard", "activity",
       ui.problem?.text ?? (r ? "Open System dashboard" : "Reading the machine…"), () => ui.act.dashboard())))
     .when(ui.stale && Boolean(r), (el) => el.opacity(0.55))
-    .child(v_flex().id("stats-rail").w_full().flex_1().min_h(0).items_center().gap(8).py(4).overflow_y_scroll().children(items));
+    .child(v_flex().id("stats-rail").w_full().flex_1().min_h(0).items_center().gap(4).px(3).py(2).overflow_y_scroll().children(items));
 }
 
 // ---------------------------------------------------------------------------

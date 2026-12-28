@@ -136,7 +136,7 @@ test("the strip fits what the width allows, in order", async () => {
 });
 
 test("the rail shows each selected metric's icon above its compact value", async () => {
-  const { draw } = await mount({ spot: "left" }, { width: 60, height: 500 });
+  const { draw } = await mount({ spot: "right" }, { width: 44, height: 500 });
   world.shared["herdr-stats.metrics"] = ["cpu", "mem", "gpu", "net", "disk", "temp", "top"];
   const tree = draw();
   const icons = { cpu: "cpu", mem: "memory", gpu: "gpu", net: "net", disk: "disk", temp: "temp", top: "terminal" };
@@ -145,8 +145,33 @@ test("the rail shows each selected metric's icon above its compact value", async
     const cell = byId(tree, `rail-${id}`);
     assert.equal(cell.kids[0].arg, `mods/herdr-stats/${icon}.svg`);
     assert.ok(cell.tip);
+    assert.ok(cell.calls.some(([name]) => name === "w_full"));
+    assert.ok(cell.calls.some(([name]) => name === "hover"));
   }
   assert.equal(text(byId(tree, "rail-cpu")), "37");
+  assert.equal(text(byId(tree, "rail-mem")), "42.4");
+  assert.match(byId(tree, "rail-mem").tip, /42\.4 GB of 64\.0 GB/);
+});
+
+test("the rail keeps units when RAM isn't measured in gigabytes", async () => {
+  const { draw, view } = await mount({ spot: "right" }, { width: 44, height: 500 });
+  const mem = view.feed.snap.mem;
+  view.feed.snap.mem = { ...mem, used: 512 * 1024 ** 2 };
+  assert.equal(text(byId(draw(), "rail-mem")), "512M");
+  view.feed.snap.mem = { ...mem, used: 1024 ** 4, total: 2 * 1024 ** 4 };
+  assert.equal(text(byId(draw(), "rail-mem")), "1.0T");
+  view.feed.snap.mem = mem;
+});
+
+test("the busiest terminal opens directly from the rail and the column still lists all terminals", async () => {
+  const { draw, view } = await mount({ spot: "right" }, { width: 44, height: 500 });
+  const cell = byId(draw(), "rail-top");
+  assert.match(cell.tip, /cargo in sub-agent · 214% CPU/);
+  cell.handlers.on_click();
+  assert.deepEqual(world.runs.at(-1), ["terminal.peek", { terminal: "t7" }]);
+  assert.equal(view.ui({}).rows.length, 1);
+  view.size = { width: 320, height: 500 };
+  assert.deepEqual(view.ui({}).rows.map(row => row.address), ["t7", "t4", "t9"]);
 });
 
 test("the dashboard lists terminals by CPU; arrows choose and enter goes there", async () => {
@@ -324,6 +349,20 @@ test("in a narrow column the terminal table keeps only CPU, so names have room",
   assert.match(narrow, /CPU/);
   assert.doesNotMatch(narrow, /Memory|Procs/);
   assert.match(text(terminalSection(ui, 420)), /Memory.*Procs/);
+});
+
+test("folding the right sidebar respects a larger layout minimum and saves the open width", async () => {
+  const { draw, c } = await mount({ spot: "right" }, { width: 302, height: 500 });
+  const sidebar = { id: "sidebar-right", type: "column", size: { px: 302 }, min: 44, children: [
+    { id: "stats-right", content: { mod: "herdr-stats", props: { spot: "right" } } },
+  ] };
+  world.layout.children.push(sidebar);
+  for (const min of [44, 60]) {
+    sidebar.min = min;
+    byId(draw(), "collapse").handlers.on_click(null, c);
+    assert.deepEqual(world.runs.at(-1), ["layout.resize", { id: sidebar.id, px: min }]);
+    assert.equal(world.shared["sidebar.width.sidebar-right"], 302);
+  }
 });
 
 test("a short folded System panel keeps its expand button and accepts the width saved by a sibling", async () => {

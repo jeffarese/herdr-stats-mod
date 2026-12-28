@@ -44,6 +44,11 @@ const FANS_POPUP = { width: 332, height: 372 };
 const MAX_FAN_SLIDERS = 4;
 const DEFAULT_SIZE = { left: [268, SIZES.left], right: [300, SIZES.right], status: [SIZES.status, 28], tabs: [SIZES.tabs, 42], float: [200, 200] };
 
+function dashboardShortcut() {
+  const binding = keys().find((k) => k.section === "global" && k.action === `mod.open:${MOD}`);
+  return binding ? chord(binding.keys, window()?.platform === "macos") : "";
+}
+
 export function chosenMetrics() {
   let saved = shared(METRICS_KEY);
   if (!Array.isArray(saved)) {
@@ -341,12 +346,13 @@ export default class Stats extends View {
     const metrics = chosenMetrics();
     const variant = this.variant(width, height);
     const needsRows = variant === "dashboard" || (variant !== "fans" && (variant !== "drawer" || !placement()?.vertical) && metrics.includes("top"));
-    const rows = needsRows && r?.terms?.length
-      ? terminalRows(r.terms, { panes: panes(), agents: agents(), spaces: spaces(), terminals: terminals() })
-      : [];
+    let rows = [];
+    if (needsRows && r?.terms?.length) {
+      // Only the dashboard and tall column display the whole table.
+      const terms = variant === "dashboard" || variant === "column" ? r.terms : [busiest(r.terms)];
+      rows = terminalRows(terms, { panes: panes(), agents: agents(), spaces: spaces(), terminals: terminals() });
+    }
     if (this.sel >= rows.length) this.sel = Math.max(0, rows.length - 1);
-    const mac = window()?.platform === "macos";
-    const binding = keys().find((k) => k.section === "global" && k.action === `mod.open:${MOD}`);
     return {
       t,
       mono: s.font_family ?? s.font ?? "JetBrains Mono",
@@ -361,7 +367,7 @@ export default class Stats extends View {
       source: this.feed?.source,
       metrics,
       variant,
-      dashKey: binding ? chord(binding.keys, mac) : "",
+      dashKey: variant === "panel" || variant === "column" ? dashboardShortcut() : "",
       placement: placement(),
       placed: this.view === "dashboard" ? spotsIn(layout()).size > 0 : true,
       overlay: props()?.overlay ?? null,
@@ -504,10 +510,7 @@ export default class Stats extends View {
         metrics: chosenMetrics(),
         canControlFans: window()?.platform === "macos" && Boolean(r?.fan),
         note: copying ? `Herdr's own layouts are read-only, so your first pick makes a copy (${copyName(name, layouts())}) and shows it.` : null,
-        dashKey: (() => {
-          const b = keys().find((k) => k.section === "global" && k.action === `mod.open:${MOD}`);
-          return b ? chord(b.keys, window()?.platform === "macos") : "";
-        })(),
+        dashKey: dashboardShortcut(),
         act: {
           place: (spot) => this.place(spot),
           metric: (id) => this.toggleMetric(id),
@@ -536,7 +539,7 @@ export default class Stats extends View {
     if (!this.view && !ui.placement && !["status", "tabs"].includes(ui.spot)) {
       const dock = currentSidebar(MOD);
       if (dock?.side === "right") ui.topBorder = false;
-      ui.fold = sidebarButton(MOD, ui.width);
+      ui.fold = sidebarButton(MOD, ui.width, { dock });
     }
     switch (variant) {
       case "dashboard":

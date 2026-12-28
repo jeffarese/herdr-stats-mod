@@ -62,8 +62,7 @@ function ownsToggle(sidebar, mod, given) {
     && (first.props?.block ?? null) === (given.block ?? null));
 }
 
-export function sidebarButton(mod, width, { expandId = "expand", fallback = 320 } = {}) {
-  const dock = currentSidebar(mod);
+export function sidebarButton(mod, width, { expandId = "expand", fallback = 320, dock = currentSidebar(mod) } = {}) {
   if (!dock?.node.id || (dock.node.min ?? 0) >= 160) return null;
   if (!ownsToggle(dock.node, mod, props() ?? {})) return null;
   const { node, side } = dock;
@@ -83,7 +82,8 @@ export function sidebarButton(mod, width, { expandId = "expand", fallback = 320 
       if (!expand && Number.isFinite(previous) && previous >= 160) setShared(key, previous);
       if (stock) setShared("sidebar.collapsed", !expand);
       const saved = Number(shared(key));
-      const rail = stock ? (window()?.platform === "macos" ? 84 : 44) : 52;
+      const rail = side === "right" ? Math.max(44, node.min ?? 0)
+        : stock ? (window()?.platform === "macos" ? 84 : 44) : 52;
       run("layout.resize", { id: node.id, px: expand ? (Number.isFinite(saved) && saved >= 160 ? saved : fallback) : rail });
     })
     .child(svg(icon).size(15));

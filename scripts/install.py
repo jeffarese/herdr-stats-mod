@@ -140,7 +140,11 @@ def sampler_stop():
     except (OSError, ValueError, IndexError):
         return
     # A lock file can outlive its sampler: only signal the pid if it is still ours.
-    name = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout.strip()
+    try:
+        name = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout.strip()
+    except (PermissionError, FileNotFoundError):
+        print("Cannot verify the sampler process. Left it running.", file=sys.stderr)
+        return
     if not name.endswith("herdr-stats-sampler"):
         return
     os.kill(pid, signal.SIGTERM)

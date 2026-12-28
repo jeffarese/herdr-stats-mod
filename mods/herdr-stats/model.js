@@ -328,11 +328,24 @@ export function terminalRows(terms, world) {
     .sort((a, b) => b.cpu - a.cpu || b.rss - a.rss);
 }
 
-/** The terminal worth naming in a sidebar: the busiest, if it is doing anything. */
+/** Select directly from a snapshot, before naming and sorting the terminals.
+ * If all CPUs are below 2%, show the largest resident set instead. */
 export function busiest(rows) {
-  const top = rows[0];
-  if (!top) return null;
-  return top.cpu >= 0.02 ? top : rows.reduce((a, r) => (r.rss > a.rss ? r : a), top);
+  let best = null;
+  let cpu = 0, rss = 0;
+  for (const row of rows) {
+    const c = Number.isFinite(row.cpu) ? row.cpu : 0;
+    const m = Number.isFinite(row.rss) ? row.rss : 0;
+    const ahead = c >= 0.02 || cpu >= 0.02
+      ? c > cpu || (c === cpu && m > rss)
+      : m > rss || (m === rss && c > cpu);
+    if (!best || ahead) {
+      best = row;
+      cpu = c;
+      rss = m;
+    }
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------------------

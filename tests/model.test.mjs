@@ -129,6 +129,20 @@ test("the busiest terminal is the top CPU one, or the biggest when everything is
   assert.equal(model.busiest([]), null);
 });
 
+test("selecting a single terminal from an unsorted snapshot agrees with the full table", () => {
+  for (const terms of [
+    snap().terms,
+    [{ cpu: 0.01, rss: 500 }, { cpu: 0.02, rss: 10 }],
+    [{ cpu: 0, rss: 50 }, { cpu: 0.01, rss: 50 }, { cpu: 0.015, rss: 1 }],
+    [{ cpu: 2, rss: 10 }, { cpu: 2, rss: 20 }, { cpu: null, rss: 500 }],
+  ]) {
+    const raw = terms.map((term, i) => ({ ...term, a: String(i) }));
+    const rows = model.terminalRows(raw, world());
+    const expected = rows[0].cpu >= 0.02 ? rows[0] : rows.reduce((a, b) => b.rss > a.rss ? b : a);
+    assert.equal(model.busiest(raw).a, expected.address);
+  }
+});
+
 test("Linux: /proc readings make the same snapshot shape, with rates from the second read on", () => {
   const stat1 = "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 50 0 50 400 0 0 0 0\ncpu1 50 0 50 400 0 0 0 0\n";
   const stat2 = "cpu  150 0 150 900 0 0 0 0 0 0\ncpu0 100 0 100 400 0 0 0 0\ncpu1 50 0 50 500 0 0 0 0\n";
